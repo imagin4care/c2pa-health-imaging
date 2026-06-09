@@ -22,6 +22,21 @@ QUANTITATIVE_KEYWORDS = [
     "RealWorldValueMappingSequence",
 ]
 
+GEOMETRY_KEYWORDS = [
+    "Rows",
+    "Columns",
+    "PixelSpacing",
+    "ImagerPixelSpacing",
+    "ImageOrientationPatient",
+    "ImagePositionPatient",
+    "SliceThickness",
+    "SpacingBetweenSlices",
+    "FrameOfReferenceUID",
+    "NumberOfFrames",
+    "SharedFunctionalGroupsSequence",
+    "PerFrameFunctionalGroupsSequence",
+]
+
 
 def _normalize_number(value: Any) -> str:
     try:
