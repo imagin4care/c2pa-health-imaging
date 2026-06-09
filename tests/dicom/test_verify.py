@@ -25,7 +25,7 @@ def test_verify_stored_pixel_hash_valid():
 
     result = verify_stored_pixel_hash(ds, expected_hash)
 
-    assert result.profile == "stored-pixel"
+    assert result.binding_profile == "stored-pixel"
     assert result.status == VerificationStatus.VALID
     assert result.expected_hash == expected_hash
     assert result.actual_hash == expected_hash
@@ -56,7 +56,7 @@ def test_verify_stored_pixel_hash_invalid_when_pixels_change():
 
     result = verify_stored_pixel_hash(changed_ds, expected_hash)
 
-    assert result.profile == "stored-pixel"
+    assert result.binding_profile == "stored-pixel"
     assert result.status == VerificationStatus.INVALID
     assert result.expected_hash == expected_hash
     assert result.actual_hash != expected_hash
@@ -68,7 +68,7 @@ def test_verify_stored_pixel_hash_cannot_verify_when_pixel_data_missing():
 
     result = verify_stored_pixel_hash(ds, expected_hash="abc123")
 
-    assert result.profile == "stored-pixel"
+    assert result.binding_profile == "stored-pixel"
     assert result.status == VerificationStatus.CANNOT_VERIFY
     assert result.expected_hash == "abc123"
     assert result.actual_hash is None
@@ -93,7 +93,7 @@ def test_verify_quantitative_hash_valid():
 
     result = verify_quantitative_hash(ds, expected_hash)
 
-    assert result.profile == "quantitative"
+    assert result.binding_profile == "quantitative"
     assert result.status == VerificationStatus.VALID
     assert result.expected_hash == expected_hash
     assert result.actual_hash == expected_hash
@@ -123,7 +123,7 @@ def test_verify_quantitative_hash_invalid_when_rescale_intercept_changes():
 
     result = verify_quantitative_hash(changed_ds, expected_hash)
 
-    assert result.profile == "quantitative"
+    assert result.binding_profile == "quantitative"
     assert result.status == VerificationStatus.INVALID
     assert result.expected_hash == expected_hash
     assert result.actual_hash != expected_hash
@@ -135,7 +135,7 @@ def test_verify_quantitative_hash_cannot_verify_when_pixel_data_missing():
 
     result = verify_quantitative_hash(ds, expected_hash="abc123")
 
-    assert result.profile == "quantitative"
+    assert result.binding_profile == "quantitative"
     assert result.status == VerificationStatus.CANNOT_VERIFY
     assert result.expected_hash == "abc123"
     assert result.actual_hash is None

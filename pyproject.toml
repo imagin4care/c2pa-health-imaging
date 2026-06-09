@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "c2pa-health-imaging-extension"
 version = "0.1.0"
-description = "Semantic C2PA bindings and validation profiles for health imaging formats."
+description = "Semantic C2PA bindings and C2PA Health Imaging Semantic Binding Profiles for health imaging formats."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

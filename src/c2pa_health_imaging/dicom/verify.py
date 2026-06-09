@@ -17,7 +17,9 @@ class VerificationStatus(str, Enum):
 
 @dataclass(frozen=True)
 class VerificationResult:
-    profile: str
+    """Result of verifying a C2PA Health Imaging Semantic Binding Profile hash."""
+
+    binding_profile: str
     status: VerificationStatus
     expected_hash: str | None = None
     actual_hash: str | None = None
@@ -29,7 +31,7 @@ def verify_stored_pixel_hash(
     expected_hash: str,
 ) -> VerificationResult:
     """
-    Verify the DICOM stored-pixel profile.
+    Verify the stored-pixel semantic binding profile.
 
     valid:
         decoded canonical pixel hash matches expected_hash
@@ -44,7 +46,7 @@ def verify_stored_pixel_hash(
         actual_hash = stored_pixel_hash(ds)
     except CannotDecodePixelData as exc:
         return VerificationResult(
-            profile="stored-pixel",
+            binding_profile="stored-pixel",
             status=VerificationStatus.CANNOT_VERIFY,
             expected_hash=expected_hash,
             actual_hash=None,
@@ -53,14 +55,14 @@ def verify_stored_pixel_hash(
 
     if actual_hash == expected_hash:
         return VerificationResult(
-            profile="stored-pixel",
+            binding_profile="stored-pixel",
             status=VerificationStatus.VALID,
             expected_hash=expected_hash,
             actual_hash=actual_hash,
         )
 
     return VerificationResult(
-        profile="stored-pixel",
+        binding_profile="stored-pixel",
         status=VerificationStatus.INVALID,
         expected_hash=expected_hash,
         actual_hash=actual_hash,
@@ -72,13 +74,13 @@ def verify_quantitative_hash(
     expected_hash: str,
 ) -> VerificationResult:
     """
-    Verify the DICOM quantitative profile.
+    Verify the quantitative semantic binding profile.
 
     valid:
-        quantitative profile hash matches expected_hash
+        quantitative semantic binding profile hash matches expected_hash
 
     invalid:
-        quantitative profile hash does not match expected_hash
+        quantitative semantic binding profile hash does not match expected_hash
 
     cannot_verify:
         pixel data could not be decoded
@@ -87,7 +89,7 @@ def verify_quantitative_hash(
         actual_hash = quantitative_profile_hash(ds)
     except CannotDecodePixelData as exc:
         return VerificationResult(
-            profile="quantitative",
+            binding_profile="quantitative",
             status=VerificationStatus.CANNOT_VERIFY,
             expected_hash=expected_hash,
             actual_hash=None,
@@ -96,14 +98,14 @@ def verify_quantitative_hash(
 
     if actual_hash == expected_hash:
         return VerificationResult(
-            profile="quantitative",
+            binding_profile="quantitative",
             status=VerificationStatus.VALID,
             expected_hash=expected_hash,
             actual_hash=actual_hash,
         )
 
     return VerificationResult(
-        profile="quantitative",
+        binding_profile="quantitative",
         status=VerificationStatus.INVALID,
         expected_hash=expected_hash,
         actual_hash=actual_hash,

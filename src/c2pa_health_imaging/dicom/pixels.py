@@ -45,7 +45,7 @@ def canonical_pixel_bytes(ds: pydicom.Dataset) -> bytes:
 
 
 def stored_pixel_hash(ds: pydicom.Dataset) -> str:
-    """Return SHA-256 hash of the canonical decoded pixel array, shape, and dtype."""
+    """Return the stored-pixel semantic binding profile hash (SHA-256)."""
     arr = _decode_canonical_pixel_array(ds)
 
     hasher = sha256()
