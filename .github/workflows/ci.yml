@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Ruff
+        run: ruff check src tests
+
+      - name: Mypy
+        run: mypy src/c2pa_health_imaging
+
+      - name: Pytest
+        run: pytest --cov=c2pa_health_imaging --cov-report=term-missing
+
+      - name: CLI smoke test
+        run: c2pa-health --help
+
+  security:
+    name: Vulnerability scan & SBOM
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install -e ".[dev]" pip-audit cyclonedx-bom
+
+      - name: Audit Python dependencies
+        run: pip-audit
+
+      - name: Generate Python SBOM
+        run: cyclonedx-py environment --output-format json -o sbom-python.cdx.json
+
+      - name: Upload SBOM report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-reports
+          path: sbom-python.cdx.json
+          if-no-files-found: error
+          retention-days: 90
