@@ -1,25 +1,20 @@
-# Byte-compiled / cache
 __pycache__/
 *.py[cod]
-*$py.class
-
-# Distribution / packaging
 *.egg-info/
+.eggs/
 dist/
 build/
-*.egg
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Test / lint caches
 .pytest_cache/
 .ruff_cache/
-.coverage
-htmlcov/
-
-# OS
-.DS_Store
-Thumbs.db
+.mypy_cache/
+*.db
+.env
+node_modules/
+web/frontend/dist/
+web/frontend/.vite/
+*.pem
+*.key
+data/
+*.nii
+*.nii.gz
+*.dcm
