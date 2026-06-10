@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/logo_blue-cross_yellow-chain_transparent.png" alt="Health Imaging Provenance Extension logo" width="200">
+</p>
+
 # Health Imaging Provenance Extension
 
 Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging formats.
