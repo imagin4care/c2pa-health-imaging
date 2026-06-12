@@ -4,17 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "c2pa-health-imaging-extension"
-version = "0.1.0"
+version = "0.0.1"
 description = "Custom health imaging provenance for DICOM and NIfTI formats."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "C2PA Health Imaging Contributors" }]
 keywords = ["dicom", "nifti", "provenance", "cryptography", "health-imaging"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Healthcare Industry",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -30,9 +29,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/example/c2pa-health-imaging-extension"
-Documentation = "https://github.com/example/c2pa-health-imaging-extension#readme"
-Changelog = "https://github.com/example/c2pa-health-imaging-extension/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/imagin4care/c2pa-health-imaging"
+Documentation = "https://github.com/imagin4care/c2pa-health-imaging#readme"
+Repository = "https://github.com/imagin4care/c2pa-health-imaging"
+Changelog = "https://github.com/imagin4care/c2pa-health-imaging/blob/main/CHANGELOG.md"
+Issues = "https://github.com/imagin4care/c2pa-health-imaging/issues"
 
 [project.optional-dependencies]
 dev = [

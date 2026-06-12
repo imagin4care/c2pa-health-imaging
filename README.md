@@ -8,6 +8,22 @@ Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging forma
 
 > **Important:** This project implements a **custom provenance manifest** (JSON sidecar / DICOM private block). It is **not** interoperable C2PA (no JUMBF/COSE). Manifest timestamps are **self-asserted** at sign time (`timestamp_kind: self_asserted`), not RFC 3161 TSA timestamps.
 
+## Install
+
+```bash
+# From PyPI (after publish)
+pip install c2pa-health-imaging-extension
+
+# From source (editable, for development)
+pip install -e ".[dev]"
+```
+
+The CLI command is **`c2pa-health`** (short for health-imaging provenance). Requires Python 3.10+.
+
+```bash
+c2pa-health --help
+```
+
 ## Binding model
 
 A single **binding profile** produces a deterministic SHA-256 hash over:
@@ -52,8 +68,6 @@ Verification enforces:
 ## CLI
 
 ```bash
-pip install -e ".[dev]"
-
 # Generate a key pair (optional encryption)
 c2pa-health keygen --out-key signer.key --out-cert signer.pem --password 'secret'
 
