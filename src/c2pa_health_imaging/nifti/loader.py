@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import nibabel as nib
 import numpy as np
@@ -36,5 +36,5 @@ def decode_voxels(img: nib.Nifti1Image) -> np.ndarray:
 
 
 def extract_binding_data(file_path: str | Path) -> tuple[np.ndarray, dict[str, Any]]:
-    img = nib.load(str(file_path))
+    img = cast(nib.Nifti1Image, nib.load(str(file_path)))
     return decode_voxels(img), extract_metadata(img)

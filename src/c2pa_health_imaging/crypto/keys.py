@@ -60,6 +60,7 @@ def save_private_key(
     password: str | None = None,
 ) -> None:
     path = Path(path)
+    encryption: serialization.KeySerializationEncryption
     if password:
         encryption = serialization.BestAvailableEncryption(password.encode("utf-8"))
     else:

@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "c2pa-health-imaging-extension"
+name = "c2pa-health-imaging"
 version = "0.0.1"
 description = "Custom health imaging provenance for DICOM and NIfTI formats."
 readme = "README.md"
@@ -37,7 +37,7 @@ Issues = "https://github.com/imagin4care/c2pa-health-imaging/issues"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0,<9",
+    "pytest>=9.0.3,<10",
     "pytest-cov>=5.0,<7",
     "ruff>=0.5.0,<1",
     "mypy>=1.10,<2",

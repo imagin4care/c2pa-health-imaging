@@ -65,7 +65,9 @@ def _read_signature_blob(ds: pydicom.Dataset) -> bytes | None:
         raw = ds[tag].value
         if isinstance(raw, str):
             return bytes.fromhex(raw)
-        return raw
+        if isinstance(raw, bytes):
+            return raw
+        return None
     except (KeyError, AttributeError, ValueError):
         return None
 
@@ -77,7 +79,9 @@ def _read_certificate_blob(ds: pydicom.Dataset) -> bytes | None:
         raw = ds[tag].value
         if isinstance(raw, str):
             return raw.encode("utf-8")
-        return raw
+        if isinstance(raw, bytes):
+            return raw
+        return None
     except (KeyError, AttributeError):
         return None
 

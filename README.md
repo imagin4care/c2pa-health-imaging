@@ -12,7 +12,7 @@ Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging forma
 
 ```bash
 # From PyPI (after publish)
-pip install c2pa-health-imaging-extension
+pip install c2pa-health-imaging
 
 # From source (editable, for development)
 pip install -e ".[dev]"

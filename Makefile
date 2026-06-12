@@ -1,6 +1,6 @@
 .PHONY: help install test lint format docker-build docker-test clean
 
-IMAGE := c2pa-health-imaging-extension
+IMAGE := c2pa-health-imaging
 
 help:
 	@echo "Targets:"
