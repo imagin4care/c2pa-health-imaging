@@ -8,9 +8,18 @@ from typing import Any
 from c2pa_health_imaging.process_chain import ProcessChain
 
 SPEC_VERSION = "1.0"
-# Manifest timestamps are self-asserted at sign time (UTC ISO-8601).
-# They are not independently verifiable (no RFC 3161 TSA).
-TIMESTAMP_KIND = "self_asserted"
+
+# How the manifest's ``timestamp`` should be interpreted.
+#
+# ``self_asserted`` (the fallback): the timestamp is the signer's local clock at
+#   sign time. It is signed, but not independently verifiable.
+# ``rfc3161``: the signer committed to attaching an RFC 3161 trusted-timestamp
+#   token over the signature. The authoritative, independently verifiable time
+#   comes from that token (stored alongside the signature), not from this field.
+TIMESTAMP_KIND_SELF_ASSERTED = "self_asserted"
+TIMESTAMP_KIND_RFC3161 = "rfc3161"
+# Backwards-compatible default kind.
+TIMESTAMP_KIND = TIMESTAMP_KIND_SELF_ASSERTED
 
 
 @dataclass(frozen=True)
@@ -24,6 +33,7 @@ class Manifest:
     timestamp: str
     spec_version: str = SPEC_VERSION
     binding_keywords: list[str] | None = None
+    timestamp_kind: str = TIMESTAMP_KIND_SELF_ASSERTED
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -33,7 +43,7 @@ class Manifest:
             "process_chain": self.process_chain.to_list(),
             "signer_subject": self.signer_subject,
             "timestamp": self.timestamp,
-            "timestamp_kind": TIMESTAMP_KIND,
+            "timestamp_kind": self.timestamp_kind,
         }
         if self.binding_keywords is not None:
             payload["binding_keywords"] = self.binding_keywords
@@ -55,6 +65,7 @@ class Manifest:
             timestamp=data["timestamp"],
             spec_version=data.get("spec_version", SPEC_VERSION),
             binding_keywords=binding_keywords,
+            timestamp_kind=data.get("timestamp_kind", TIMESTAMP_KIND_SELF_ASSERTED),
         )
 
     @classmethod
@@ -72,6 +83,7 @@ def build_manifest(
     signer_subject: str,
     timestamp: str | None = None,
     binding_keywords: list[str] | None = None,
+    timestamp_kind: str = TIMESTAMP_KIND_SELF_ASSERTED,
 ) -> Manifest:
     return Manifest(
         format=file_format,
@@ -80,4 +92,5 @@ def build_manifest(
         signer_subject=signer_subject,
         timestamp=timestamp or datetime.now(timezone.utc).isoformat(),
         binding_keywords=binding_keywords,
+        timestamp_kind=timestamp_kind,
     )

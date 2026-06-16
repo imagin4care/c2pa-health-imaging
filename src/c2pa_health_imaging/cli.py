@@ -17,6 +17,7 @@ from c2pa_health_imaging.crypto.keys import (
     save_certificate,
     save_private_key,
 )
+from c2pa_health_imaging.crypto.timestamp import make_http_timestamper
 from c2pa_health_imaging.crypto.trust import TrustPolicy
 from c2pa_health_imaging.dicom.signature import inspect_dataset, sign_dataset, verify_dataset
 from c2pa_health_imaging.formats import FileFormat, detect_format
@@ -46,6 +47,10 @@ def _result_to_dict(result) -> dict:
         "signer_subject": result.signer_subject,
         "signer_fingerprint": result.signer_fingerprint,
         "process_chain": result.process_chain,
+        "timestamp": result.timestamp,
+        "timestamp_kind": result.timestamp_kind,
+        "timestamp_authority": result.timestamp_authority,
+        "timestamp_verified": result.timestamp_verified,
         "error": result.error,
     }
 
@@ -82,6 +87,26 @@ def _build_trust_policy(
     if certificates:
         return TrustPolicy.from_certificates(certificates, require_trusted_signer=True)
     return TrustPolicy(require_trusted_signer=True, check_validity=True)
+
+
+def _load_tsa_certs(
+    tsa_cert: list[Path] | None,
+    tsa_bundle: Path | None,
+):
+    from cryptography import x509
+
+    certs = [load_certificate(path) for path in tsa_cert or []]
+    if tsa_bundle is not None:
+        raw = tsa_bundle.read_bytes()
+        for block in raw.split(b"-----END CERTIFICATE-----"):
+            block = block.strip()
+            if not block:
+                continue
+            pem = block + b"\n-----END CERTIFICATE-----\n"
+            if b"-----BEGIN CERTIFICATE-----" not in pem:
+                pem = b"-----BEGIN CERTIFICATE-----\n" + pem
+            certs.append(x509.load_pem_x509_certificate(pem))
+    return certs or None
 
 
 @app.callback()
@@ -125,10 +150,30 @@ def sign(
         typer.Option("--binding-keyword", help="Additional DICOM binding keyword"),
     ] = None,
     key_password: Annotated[str | None, typer.Option("--key-password")] = None,
+    tsa_url: Annotated[
+        str | None,
+        typer.Option(
+            "--tsa-url",
+            help="RFC 3161 Time-Stamp Authority URL. Replaces the self-asserted "
+            "timestamp with a trusted TSA timestamp over the signature.",
+        ),
+    ] = None,
+    tsa_hash: Annotated[
+        str, typer.Option("--tsa-hash", help="Hash algorithm for the TSA message imprint")
+    ] = "sha256",
+    tsa_timeout: Annotated[
+        float, typer.Option("--tsa-timeout", help="TSA request timeout in seconds")
+    ] = 10.0,
 ):
     if not file.exists():
         typer.echo(f"error: file not found: {file}", err=True)
         raise typer.Exit(code=EXIT_CANNOT_VERIFY)
+
+    timestamper = None
+    if tsa_url is not None:
+        timestamper = make_http_timestamper(
+            tsa_url, hash_algorithm=tsa_hash, timeout=tsa_timeout
+        )
 
     try:
         private_key = load_private_key(key, password=key_password)
@@ -166,7 +211,14 @@ def sign(
         output = out or file
         try:
             ds = pydicom.dcmread(str(file), force=True)
-            signed = sign_dataset(ds, private_key, certificate, chain, binding_profile=profile)
+            signed = sign_dataset(
+                ds,
+                private_key,
+                certificate,
+                chain,
+                binding_profile=profile,
+                timestamper=timestamper,
+            )
             signed.save_as(str(output), enforce_file_format=True)
         except Exception as exc:
             typer.echo(f"error: failed to sign DICOM file: {exc}", err=True)
@@ -175,7 +227,14 @@ def sign(
         typer.echo(f"Signed DICOM written to {output}")
     elif fmt == FileFormat.NIFTI:
         try:
-            sidecar = sign_file(file, private_key, certificate, chain, out_sidecar=out)
+            sidecar = sign_file(
+                file,
+                private_key,
+                certificate,
+                chain,
+                out_sidecar=out,
+                timestamper=timestamper,
+            )
         except Exception as exc:
             typer.echo(f"error: failed to sign NIfTI file: {exc}", err=True)
             logger.debug("sign failure", exc_info=True)
@@ -199,6 +258,15 @@ def verify(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json")] = False,
     sidecar: Annotated[Path | None, typer.Option("--sidecar")] = None,
+    tsa_cert: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--tsa-cert", help="Trusted TSA certificate PEM (pins the timestamp authority)"
+        ),
+    ] = None,
+    tsa_bundle: Annotated[
+        Path | None, typer.Option("--tsa-bundle", help="PEM bundle of trusted TSA certificates")
+    ] = None,
 ):
     if not file.exists():
         typer.echo(f"error: file not found: {file}", err=True)
@@ -206,6 +274,7 @@ def verify(
 
     try:
         trust_policy = _build_trust_policy(trust_cert, trust_bundle, allow_untrusted)
+        tsa_certs = _load_tsa_certs(tsa_cert, tsa_bundle)
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"error: invalid trust configuration: {exc}", err=True)
         raise typer.Exit(code=EXIT_CANNOT_VERIFY) from exc
@@ -214,9 +283,11 @@ def verify(
     try:
         if fmt == FileFormat.DICOM:
             ds = pydicom.dcmread(str(file), force=True)
-            result = verify_dataset(ds, trust_policy=trust_policy)
+            result = verify_dataset(ds, trust_policy=trust_policy, tsa_certs=tsa_certs)
         elif fmt == FileFormat.NIFTI:
-            result = verify_file(file, sidecar=sidecar, trust_policy=trust_policy)
+            result = verify_file(
+                file, sidecar=sidecar, trust_policy=trust_policy, tsa_certs=tsa_certs
+            )
         else:
             raise typer.BadParameter(f"Unsupported file format: {file}")
     except Exception as exc:
@@ -231,6 +302,13 @@ def verify(
         typer.echo(f"status: {payload['status']}")
         if payload["signer_subject"]:
             typer.echo(f"signer: {payload['signer_subject']}")
+        if payload["timestamp_kind"] == "rfc3161":
+            verified = "verified" if payload["timestamp_verified"] else "UNVERIFIED"
+            typer.echo(f"timestamp: {payload['timestamp']} (RFC 3161 TSA, {verified})")
+            if payload["timestamp_authority"]:
+                typer.echo(f"timestamp_authority: {payload['timestamp_authority']}")
+        elif payload["timestamp"]:
+            typer.echo(f"timestamp: {payload['timestamp']} (self-asserted)")
         if payload["process_chain"]:
             typer.echo(f"process_chain: {json.dumps(payload['process_chain'])}")
         if payload["error"]:

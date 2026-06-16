@@ -30,6 +30,10 @@ class VerificationResult:
     process_chain: list[dict[str, Any]] | None = None
     error: str | None = None
     format: str | None = None
+    timestamp: str | None = None
+    timestamp_kind: str | None = None
+    timestamp_authority: str | None = None
+    timestamp_verified: bool | None = None
 
 
 def canonical_pixel_array(pixels: np.ndarray) -> np.ndarray:

@@ -1,4 +1,5 @@
 import gzip
+import json
 import shutil
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from c2pa_health_imaging.crypto.keys import generate_keypair
 from c2pa_health_imaging.nifti.loader import extract_binding_data
 from c2pa_health_imaging.nifti.signature import sign_file, verify_file
 from tests.nifti.helpers import make_test_nifti
+from tests.timestamp_helpers import local_timestamper
 
 
 def test_nii_and_nii_gz_share_binding_hash(tmp_path: Path):
@@ -67,3 +69,51 @@ def test_verify_cannot_verify_without_sidecar(tmp_path: Path):
     nii_path = make_test_nifti(tmp_path / "unsigned.nii")
     result = verify_file(nii_path)
     assert result.status == VerificationStatus.CANNOT_VERIFY
+
+
+def test_sign_and_verify_nifti_with_rfc3161(tmp_path: Path):
+    nii_path = make_test_nifti(tmp_path / "signed.nii")
+    private_key, cert = generate_keypair("NIfTI Signer")
+    tsa_key, tsa_cert = generate_keypair("NIfTI TSA")
+    sidecar = sign_file(
+        nii_path, private_key, cert, timestamper=local_timestamper(tsa_key, tsa_cert)
+    )
+
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert payload["manifest"]["timestamp_kind"] == "rfc3161"
+    assert "timestamp_token" in payload
+
+    result = verify_file(nii_path, tsa_certs=[tsa_cert])
+    assert result.status == VerificationStatus.VALID
+    assert result.timestamp_kind == "rfc3161"
+    assert result.timestamp_verified is True
+    assert "NIfTI TSA" in result.timestamp_authority
+
+
+def test_rfc3161_invalid_when_token_stripped(tmp_path: Path):
+    nii_path = make_test_nifti(tmp_path / "signed.nii")
+    private_key, cert = generate_keypair("NIfTI Signer")
+    tsa_key, tsa_cert = generate_keypair("NIfTI TSA")
+    sidecar = sign_file(
+        nii_path, private_key, cert, timestamper=local_timestamper(tsa_key, tsa_cert)
+    )
+
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    del payload["timestamp_token"]
+    sidecar.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = verify_file(nii_path, sidecar=sidecar)
+    assert result.status == VerificationStatus.INVALID
+    assert "RFC 3161" in result.error
+
+
+def test_rfc3161_pin_to_wrong_authority(tmp_path: Path):
+    nii_path = make_test_nifti(tmp_path / "signed.nii")
+    private_key, cert = generate_keypair("NIfTI Signer")
+    tsa_key, tsa_cert = generate_keypair("NIfTI TSA")
+    sign_file(nii_path, private_key, cert, timestamper=local_timestamper(tsa_key, tsa_cert))
+
+    _, other_tsa = generate_keypair("Untrusted TSA")
+    result = verify_file(nii_path, tsa_certs=[other_tsa])
+    assert result.status == VerificationStatus.INVALID
+    assert result.timestamp_verified is False

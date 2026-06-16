@@ -24,9 +24,15 @@ from c2pa_health_imaging.crypto.signing import (
     sign_claim,
     verify_signature,
 )
+from c2pa_health_imaging.crypto.timestamp import Timestamper, evaluate_timestamp
 from c2pa_health_imaging.crypto.trust import TrustPolicy, validate_signer_certificate
 from c2pa_health_imaging.dicom.loader import extract_binding_data
-from c2pa_health_imaging.manifest import Manifest, build_manifest
+from c2pa_health_imaging.manifest import (
+    TIMESTAMP_KIND_RFC3161,
+    TIMESTAMP_KIND_SELF_ASSERTED,
+    Manifest,
+    build_manifest,
+)
 from c2pa_health_imaging.process_chain import ProcessChain
 
 # Private creator for embedded manifest JSON
@@ -35,6 +41,7 @@ PRIVATE_CREATOR = "C2PA Health Imaging"
 MANIFEST_ELEMENT = 0x10
 SIGNATURE_ELEMENT = 0x11
 CERT_ELEMENT = 0x12
+TIMESTAMP_ELEMENT = 0x13
 
 MAC_ALGORITHM_OID = UID("1.2.840.10065.1.12.1.1")  # SHA-256
 
@@ -56,6 +63,25 @@ def _store_manifest(
     block.add_new(SIGNATURE_ELEMENT, "UT", signature.hex())
     block.add_new(CERT_ELEMENT, "UT", cert_pem.decode("utf-8"))
     return claim
+
+
+def _store_timestamp(ds: pydicom.Dataset, token_der: bytes) -> None:
+    block = _private_block(ds, create=True)
+    block.add_new(TIMESTAMP_ELEMENT, "UT", token_der.hex())
+
+
+def _read_timestamp_blob(ds: pydicom.Dataset) -> bytes | None:
+    try:
+        block = _private_block(ds)
+        tag = block.get_tag(TIMESTAMP_ELEMENT)
+        raw = ds[tag].value
+        if isinstance(raw, str):
+            return bytes.fromhex(raw)
+        if isinstance(raw, bytes):
+            return raw
+        return None
+    except (KeyError, AttributeError, ValueError):
+        return None
 
 
 def _read_signature_blob(ds: pydicom.Dataset) -> bytes | None:
@@ -135,23 +161,30 @@ def sign_dataset(
     cert,
     process_chain: ProcessChain | None = None,
     binding_profile: BindingProfile | None = None,
+    timestamper: Timestamper | None = None,
 ) -> pydicom.Dataset:
     profile = binding_profile or BindingProfile()
     pixels, metadata = extract_binding_data(ds, profile=profile)
     digest = binding_hash(pixels, metadata)
     chain = process_chain or ProcessChain()
     subject = cert_subject(cert)
+    timestamp_kind = (
+        TIMESTAMP_KIND_RFC3161 if timestamper is not None else TIMESTAMP_KIND_SELF_ASSERTED
+    )
     manifest = build_manifest(
         file_format="dicom",
         binding_hash=digest,
         process_chain=chain,
         signer_subject=subject,
         binding_keywords=list(profile.resolved_keywords()),
+        timestamp_kind=timestamp_kind,
     )
     signature = sign_claim(manifest.canonical_bytes(), private_key)
     cert_pem = cert.public_bytes(encoding=serialization.Encoding.PEM)
 
     _store_manifest(ds, manifest, signature, cert_pem)
+    if timestamper is not None:
+        _store_timestamp(ds, timestamper(signature))
     sig_item = _build_digital_signature_item(manifest, signature, cert_pem)
     ds.DigitalSignaturesSequence = DicomSequence([sig_item])
     return ds
@@ -160,6 +193,7 @@ def sign_dataset(
 def verify_dataset(
     ds: pydicom.Dataset,
     trust_policy: TrustPolicy | None = None,
+    tsa_certs: list | None = None,
 ) -> VerificationResult:
     manifest_data = _read_manifest(ds)
     if manifest_data is None:
@@ -236,6 +270,19 @@ def verify_dataset(
         if actual_hash == manifest.binding_hash
         else VerificationStatus.INVALID
     )
+
+    ts = evaluate_timestamp(
+        timestamp_kind=manifest.timestamp_kind,
+        asserted_timestamp=manifest.timestamp,
+        signature=signature,
+        token_der=_read_timestamp_blob(ds),
+        tsa_certs=tsa_certs,
+    )
+    error = None
+    if status == VerificationStatus.VALID and ts.error is not None:
+        status = VerificationStatus.INVALID
+        error = ts.error
+
     return VerificationResult(
         status=status,
         binding_hash=actual_hash,
@@ -244,9 +291,25 @@ def verify_dataset(
         signer_fingerprint=cert_fingerprint(cert),
         process_chain=manifest.process_chain.to_list(),
         format="dicom",
+        timestamp=ts.timestamp,
+        timestamp_kind=ts.kind,
+        timestamp_authority=ts.authority,
+        timestamp_verified=ts.verified,
+        error=error,
     )
 
 
 def inspect_dataset(ds: pydicom.Dataset) -> dict[str, Any] | None:
     manifest_data = _read_manifest(ds)
-    return manifest_data[0].to_dict() if manifest_data else None
+    if not manifest_data:
+        return None
+    info = manifest_data[0].to_dict()
+    token = _read_timestamp_blob(ds)
+    if token is not None:
+        from c2pa_health_imaging.crypto.timestamp import TimestampError, parse_timestamp_token
+
+        try:
+            info["timestamp_token"] = parse_timestamp_token(token).to_dict()
+        except TimestampError:
+            info["timestamp_token"] = {"error": "unparseable timestamp token"}
+    return info

@@ -6,7 +6,7 @@
 
 Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging formats.
 
-> **Important:** This project implements a **custom provenance manifest** (JSON sidecar / DICOM private block). It is **not** interoperable C2PA (no JUMBF/COSE). Manifest timestamps are **self-asserted** at sign time (`timestamp_kind: self_asserted`), not RFC 3161 TSA timestamps.
+> **Important:** This project implements a **custom provenance manifest** (JSON sidecar / DICOM private block). It is **not** interoperable C2PA (no JUMBF/COSE). Manifest timestamps are **self-asserted** by default (`timestamp_kind: self_asserted`); pass `--tsa-url` to attach an independently verifiable **RFC 3161** Time-Stamp Authority timestamp (`timestamp_kind: rfc3161`). See [Trusted timestamps](#trusted-timestamps-rfc-3161).
 
 ## Install
 
@@ -86,6 +86,48 @@ c2pa-health inspect volume.nii
 Exit codes: `0` valid, `1` invalid, `2` cannot verify, `3` untrusted signer.
 
 Process-chain parameters block PHI-like keys (`patient_id`, `accession_number`, etc.).
+
+## Trusted timestamps (RFC 3161)
+
+By default the manifest timestamp is the signer's local clock — signed, but not
+independently verifiable. To prove *when* a file was signed against a trusted
+third party, request an **RFC 3161** timestamp from a Time-Stamp Authority (TSA).
+
+The token is computed over the **signature** (so it proves the signature, and
+therefore the signed claim, existed at or before the TSA's time) and is stored
+next to the manifest — a DICOM private element for DICOM, the `timestamp_token`
+field of the sidecar for NIfTI.
+
+```bash
+# Sign and attach a trusted timestamp
+c2pa-health sign scan.dcm --key signer.key --cert signer.pem --out signed.dcm \
+  --tsa-url http://timestamp.example.org/tsr
+
+# Verify, pinning the trusted timestamp authority certificate (optional)
+c2pa-health verify signed.dcm --trust-cert signer.pem --tsa-cert tsa.pem
+# status: valid
+# timestamp: 2026-06-16T19:52:35+00:00 (RFC 3161 TSA, verified)
+# timestamp_authority: CN=Example TSA,O=Example
+```
+
+Verification of an `rfc3161` manifest checks that:
+
+- the token's message imprint matches the signature,
+- the TSA's CMS signature over the token is valid,
+- the TSA certificate is within its validity window, and
+- (when `--tsa-cert` / `--tsa-bundle` is given) the TSA is one of the pinned authorities.
+
+Because `timestamp_kind` is part of the **signed** claim, a manifest that claims
+an `rfc3161` timestamp but whose token is missing or invalid verifies as
+**invalid** — the token cannot be silently stripped.
+
+> **What you still need:** a reachable TSA endpoint at sign time (signing becomes
+> online), and — for end-to-end trust — validation of the TSA's certificate chain
+> to a trusted root with the `id-kp-timeStamping` extended key usage. This release
+> verifies the TSA signature and validity window and supports pinning specific TSA
+> certificates; it does not yet build a full chain to a configured root store or
+> check TSA revocation. For air-gapped deployments, `crypto.timestamp.issue_timestamp_token`
+> provides an in-process issuer.
 
 ## Web validator
 
