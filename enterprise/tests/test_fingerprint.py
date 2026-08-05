@@ -302,3 +302,23 @@ def test_durable_credentials_survive_sidecar_stripping(
     recovered = service.verify_with_recovery(protected.file_path, trust_settings=trust)
     assert recovered.status == VerificationStatus.VALID
     assert service.lookup_provenance_id(protected.file_path) == protected.provenance_id
+
+
+def test_lookup_on_degenerate_image_returns_none(service, tmp_path):
+    flat = np.zeros((4, 64, 64), dtype=np.int16)
+    query = _save_volume(flat, tmp_path / "flat.dcm")
+    assert service.lookup_provenance_id(query) is None
+
+
+def test_unrelated_image_is_not_retrieved(service, managed_ca, phantom_dicom, tmp_path):
+    _protect(service, managed_ca, phantom_dicom)
+    rng = np.random.default_rng(seed=99)
+    h = w = 256
+    yy, xx = np.mgrid[:h, :w]
+    bars = 600.0 * ((xx // 32) % 2) + 300.0 * ((yy // 16) % 2)
+    disc = 500.0 * ((((yy - 64) / 40.0) ** 2 + (((xx - 200) / 40.0) ** 2)) < 1.0)
+    other = np.stack(
+        [np.clip(bars + disc + rng.normal(0, 25, (h, w)) + 100, 0, None) for _ in range(4)]
+    ).astype(np.int16)
+    query = _save_volume(other, tmp_path / "unrelated.dcm")
+    assert service.lookup_provenance_id(query) is None

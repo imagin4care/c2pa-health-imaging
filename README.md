@@ -6,7 +6,7 @@
 
 Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging formats using **detached C2PA / JUMBF manifests** (`.c2pa` sidecars).
 
-This repository is the **open core**: format injection/extraction, local signing and hashing, an offline verification CLI, standard assertions (including AI-transparency marking), and self-signed certificate generation. A commercial **Enterprise Compliance Engine** (managed PKI, durable watermark credentials, automated MDR/AI Act reporting, high-throughput APIs) builds on top of it — see [docs/EDITIONS.md](docs/EDITIONS.md) and [enterprise/](enterprise/).
+This repository is the **open core**: format injection/extraction, local signing and hashing, an offline verification CLI, standard assertions (including AI-transparency marking), and self-signed certificate generation. A commercial **Enterprise Compliance Engine** (managed PKI, durable fingerprint credentials, automated MDR/AI Act reporting, high-throughput APIs) builds on top of it — see [docs/EDITIONS.md](docs/EDITIONS.md) and [enterprise/](enterprise/).
 
 > **Conformance:** Manifests are produced by the official [`c2pa-python`](https://github.com/contentauth/c2pa-python) SDK (JUMBF / CBOR / COSE_Sign1). DICOM and NIfTI are not native C2PA media types, so manifests are **detached** and the asset file is not modified. A custom `com.imagin4care.health-binding` assertion carries the decoded-pixel `binding_hash` used for medical-grade content binding. Use `--tsa-url` for RFC 3161 timestamps when signing.
 

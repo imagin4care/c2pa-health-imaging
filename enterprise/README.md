@@ -67,7 +67,10 @@ without a hit.
 computed from an image nor forged: a wrong secret, a foreign project id, or an
 affine-distorted image all fail closed (no id returned) rather than resolving to
 another record. Keep `project_secret` in the enterprise service; never ship it
-with images.
+with images. The secret must be a high-entropy random value (32+ bytes from a
+CSPRNG), not a human-chosen passphrase: provenance ids are exposed in URLs and
+logs, and a guessable secret lets anyone who also holds an image brute-force it
+offline and forge keys for the whole project.
 
 **Retrieval behaviour** (synthetic 40×256×256 phantom, see
 `tests/test_fingerprint.py`):
@@ -83,12 +86,21 @@ with images.
 | Anisotropic scale 1.0×1.3 | — (correctly none) |
 | Lookup without the project secret | — (correctly none) |
 
+**Known limitation.** Near-duplicate images with little structural content
+(e.g. two smooth phantoms differing only in a low-frequency parameter) can
+land within the 12-weak-bit enumeration budget of each other's codes and
+cross-retrieve; discriminative separation is only guaranteed for structurally
+distinct content, and a separation test across a corpus of similar clinical
+images is future work.
+
 Because nothing is embedded, there is nothing to remove: releasing a clean study
 is just not registering it, and re-protecting a volume never stacks marks.
 `CloudProvenanceRepository` targets the hosted repository; note that lookup
 issues up to 4096 key probes, which is free against the local repository but
 argues for a batch-probe endpoint before using enumeration against the hosted
-service.
+service. Probe traffic also reveals whether a given image is registered (a hit
+stops early, a miss exhausts the cap) — treat repository access itself as
+sensitive.
 
 ### 3. Automated regulatory reporting (`c2pa_health_enterprise.reporting`)
 

@@ -19,6 +19,7 @@ import numpy as np
 import pydicom
 from c2pa_health_imaging.binding import VerificationResult
 from c2pa_health_imaging.binding_profile import BindingProfile
+from c2pa_health_imaging.c2pa_manifest.paths import manifest_path
 from c2pa_health_imaging.dicom.signature import sign_file, verify_file
 from c2pa_health_imaging.process_chain import ProcessChain
 
@@ -46,7 +47,9 @@ class DurableCredentialService:
 
     The project secret is what makes lookup keys uncomputable and unforgeable
     by anyone else; it must be held by the enterprise service, never shipped
-    with the images.
+    with the images. It must also be a high-entropy random value (32+ bytes
+    from a CSPRNG) rather than a human-chosen passphrase, since a guessable
+    secret is brute-forceable offline by anyone who holds an image.
     """
 
     def __init__(
@@ -127,7 +130,7 @@ class DurableCredentialService:
     ) -> VerificationResult:
         """Verify a DICOM file, transparently recovering the manifest if stripped."""
         file_path = Path(file_path)
-        sidecar = Path(str(file_path) + ".c2pa")
+        sidecar = manifest_path(file_path)
         if not sidecar.exists():
             self.recover_manifest(file_path, sidecar)
         return verify_file(file_path, trust_settings=trust_settings)

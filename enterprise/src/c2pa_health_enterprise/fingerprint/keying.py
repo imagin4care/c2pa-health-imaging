@@ -51,6 +51,11 @@ def candidate_codes(
     """
     weakest = np.argsort(fingerprint.confidences, kind="stable")[:weak_bits]
     costs = fingerprint.confidences[weakest]
+    # All 2**weak_bits subsets of the weak-bit set are built and sorted
+    # eagerly (4096 at the default weak_bits=12 -- microseconds). max_candidates
+    # only truncates the probe list when weak_bits > 12 inflates the subset
+    # count beyond it; ordering only affects hit latency (best-first probing),
+    # never whether a reachable candidate is found.
     subsets: list[tuple[float, int]] = []
     for size in range(len(weakest) + 1):
         for combo in combinations(range(len(weakest)), size):

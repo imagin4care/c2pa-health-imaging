@@ -88,9 +88,6 @@ class Fingerprint:
     code: int
     confidences: np.ndarray  # shape (CODE_BITS,), floats in [0, 1]
 
-    def bit(self, i: int) -> int:
-        return (self.code >> i) & 1
-
 
 def compute_fingerprint(pixels: np.ndarray) -> Fingerprint:
     """Fingerprint a 2-D slice or 3-D volume of pixel data."""
@@ -125,12 +122,9 @@ def _canonicalize(pixels: np.ndarray) -> np.ndarray:
 
     resized = _center_crop(resized, CANONICAL_SIZE, CANONICAL_SIZE)
     resized = _center_pad(resized, CANONICAL_SIZE, CANONICAL_SIZE)
-
-    image = np.zeros((CANONICAL_SIZE, CANONICAL_SIZE), dtype=np.float64)
-    rh, rw = resized.shape
-    top = (CANONICAL_SIZE - rh) // 2
-    left = (CANONICAL_SIZE - rw) // 2
-    image[top : top + rh, left : left + rw] = resized
+    # After crop + pad the array is always exactly CANONICAL_SIZE x
+    # CANONICAL_SIZE, so no further placement is needed.
+    image = resized
 
     std = float(image.std())
     if std == 0.0:
