@@ -7,10 +7,12 @@ import nibabel as nib
 import numpy as np
 
 from c2pa_health_imaging.binding import canonical_pixel_array
+from c2pa_health_imaging.c2pa_manifest import manifest_path
 
 
 def sidecar_path(file_path: str | Path) -> Path:
-    return Path(str(file_path) + ".c2pa.json")
+    """Return the default detached C2PA manifest path for a NIfTI file."""
+    return manifest_path(file_path)
 
 
 def _normalize_affine(affine: np.ndarray) -> list[list[str]]:

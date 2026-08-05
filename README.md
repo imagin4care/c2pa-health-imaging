@@ -4,9 +4,11 @@
 
 # Health Imaging Provenance Extension
 
-Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging formats.
+Custom cryptographic provenance for **DICOM** and **NIfTI** health imaging formats using **detached C2PA / JUMBF manifests** (`.c2pa` sidecars).
 
-> **Important:** This project implements a **custom provenance manifest** (JSON sidecar / DICOM private block). It is **not** interoperable C2PA (no JUMBF/COSE). Manifest timestamps are **self-asserted** at sign time (`timestamp_kind: self_asserted`), not RFC 3161 TSA timestamps.
+This repository is the **open core**: format injection/extraction, local signing and hashing, an offline verification CLI, standard assertions (including AI-transparency marking), and self-signed certificate generation. A commercial **Enterprise Compliance Engine** (managed PKI, durable watermark credentials, automated MDR/AI Act reporting, high-throughput APIs) builds on top of it — see [docs/EDITIONS.md](docs/EDITIONS.md) and [enterprise/](enterprise/).
+
+> **Conformance:** Manifests are produced by the official [`c2pa-python`](https://github.com/contentauth/c2pa-python) SDK (JUMBF / CBOR / COSE_Sign1). DICOM and NIfTI are not native C2PA media types, so manifests are **detached** and the asset file is not modified. A custom `com.imagin4care.health-binding` assertion carries the decoded-pixel `binding_hash` used for medical-grade content binding. Use `--tsa-url` for RFC 3161 timestamps when signing.
 
 ## Install
 
@@ -42,50 +44,78 @@ DICOM binding always includes **mandatory** keywords required by the Image Pixel
 ```
 
 ```bash
-c2pa-health sign scan.dcm --key signer.key --cert signer.pem \
-  --out signed.dcm \
+c2pa-health sign scan.dcm --key signer.key --cert signer-chain.pem \
   --binding-profile ct.json \
   --binding-keyword FrameOfReferenceUID
 ```
+
+Signing writes a detached manifest at `scan.dcm.c2pa` (override with `--out`). The DICOM file itself is unchanged.
 
 Artifacts signed before binding profiles were introduced verify using the legacy default keyword set when `binding_keywords` is absent from the manifest.
 
 ## Signing and verification
 
-| Format | Storage |
-|--------|---------|
-| DICOM | Private manifest block plus a `DigitalSignaturesSequence` item (custom binding reference, not full PS3.15 MAC) |
-| NIfTI | Detached sidecar `<file>.c2pa.json` |
+| Format | Manifest storage | Asset file |
+|--------|------------------|------------|
+| DICOM | Detached `<file>.c2pa` JUMBF manifest store | Unchanged |
+| NIfTI | Detached `<file>.c2pa` JUMBF manifest store | Unchanged |
 
-Signing uses **ECDSA P-256** with an **X.509** certificate embedded in the signed artifact.
+Signing uses the **C2PA SDK** (`c2pa-python`) with **ES256** / **COSE_Sign1** packaging. The manifest includes:
+
+- Standard `c2pa.actions` (from `--process` / process chain)
+- SDK hard binding over the asset (ingredient + internal signing carrier)
+- Custom `com.imagin4care.health-binding` assertion with decoded-pixel `binding_hash`
 
 Verification enforces:
 
-- ECDSA signature over the manifest claim
-- Certificate validity window (not before / not after)
-- Trusted signer policy (CLI: `--trust-cert` / `--trust-bundle`; web: trusted keys in DB)
+- C2PA claim signature and trust anchors (`--trust-cert` / `--trust-bundle`)
+- Custom health binding hash over decoded pixels / metadata
 
 ## CLI
 
 ```bash
-# Generate a key pair (optional encryption)
-c2pa-health keygen --out-key signer.key --out-cert signer.pem --password 'secret'
+# Generate a key pair (leaf + intermediate + root chain in --out-cert)
+c2pa-health keygen --out-key signer.key --out-cert signer-chain.pem --password 'secret'
 
-# Sign a DICOM or NIfTI file
-c2pa-health sign scan.dcm --key signer.key --cert signer.pem --out signed.dcm \
+# Sign a DICOM or NIfTI file (writes <file>.c2pa)
+c2pa-health sign scan.dcm --key signer.key --cert signer-chain.pem \
   --process "name=acquire;software=CT Scanner" \
-  --process "name=denoise;software=Pipeline"
+  --process "name=denoise;software=Pipeline" \
+  --tsa-url http://timestamp.digicert.com
 
-# Verify with trusted signer certificate
-c2pa-health verify signed.dcm --trust-cert signer.pem --json
+# Verify with trusted CA / chain anchor
+c2pa-health verify scan.dcm --trust-cert root-ca.pem --manifest scan.dcm.c2pa --json
 
-# Inspect manifest / process chain
-c2pa-health inspect volume.nii
+# Inspect health-binding assertion from detached manifest
+c2pa-health inspect volume.nii --manifest volume.nii.c2pa
 ```
 
 Exit codes: `0` valid, `1` invalid, `2` cannot verify, `3` untrusted signer.
 
 Process-chain parameters block PHI-like keys (`patient_id`, `accession_number`, etc.).
+
+Signing is fully offline unless `--tsa-url` is given; timestamps are otherwise self-asserted.
+
+## AI transparency (EU AI Act Art. 50)
+
+Each process action can carry an IPTC `digitalSourceType` marking whether the image was
+generated or modified by AI. Short names expand to the full IPTC URI and are emitted both in
+the standard `c2pa.actions` assertion (readable by any C2PA validator) and in the
+health-binding assertion:
+
+```bash
+# Fully AI-generated (e.g. pseudo-CT synthesized from MRI)
+c2pa-health sign pseudo_ct.dcm --key signer.key --cert signer-chain.pem \
+  --process "name=created;software=MRI-to-CT model v2;source_type=trainedAlgorithmicMedia"
+
+# AI-modified (e.g. generative artifact inpainting)
+c2pa-health sign scan.dcm --key signer.key --cert signer-chain.pem \
+  --process "name=edited;software=MAR model;source_type=compositeWithTrainedAlgorithmicMedia"
+```
+
+Recognized short names include `trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia`,
+`algorithmicallyEnhanced`, `digitalCapture`, and other IPTC digital source types; full URIs are
+accepted as-is. See [docs/ART50_SCENARIOS.md](docs/ART50_SCENARIOS.md) for scenario guidance.
 
 ## Web validator
 
