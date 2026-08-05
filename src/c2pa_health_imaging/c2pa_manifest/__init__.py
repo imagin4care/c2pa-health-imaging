@@ -7,6 +7,7 @@ from c2pa_health_imaging.c2pa_manifest.definition import (
 from c2pa_health_imaging.c2pa_manifest.paths import (
     DEFAULT_TSA_URL,
     MANIFEST_STORE_MIME,
+    c2pa_asset_mime,
     c2pa_ingredient_mime,
     manifest_path,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "build_c2pa_actions",
     "build_manifest_definition",
     "build_trust_settings",
+    "c2pa_asset_mime",
     "c2pa_ingredient_mime",
     "inspect_manifest_store",
     "make_signer",

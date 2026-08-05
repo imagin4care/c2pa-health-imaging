@@ -8,6 +8,7 @@ from c2pa import Reader
 from c2pa_health_imaging.binding import VerificationStatus
 from c2pa_health_imaging.c2pa_manifest import (
     MANIFEST_STORE_MIME,
+    c2pa_asset_mime,
     manifest_path,
     read_manifest_store,
 )
@@ -15,6 +16,7 @@ from c2pa_health_imaging.c2pa_manifest.reader import _claim_signature_valid
 from c2pa_health_imaging.crypto.keys import KeyMaterial
 from c2pa_health_imaging.crypto.trust import build_c2pa_trust_settings
 from c2pa_health_imaging.dicom.signature import inspect_file, sign_file, verify_file
+from c2pa_health_imaging.formats import FileFormat
 from c2pa_health_imaging.process_chain import (
     DIGITAL_SOURCE_TYPE_PREFIX,
     ProcessAction,
@@ -41,15 +43,18 @@ def test_c2pa_manifest_round_trip(
     assert manifest.exists()
     assert manifest.suffix == ".c2pa"
 
+    trust = build_c2pa_trust_settings(trust_cert=[c2pa_trust_bundle])
     validation = read_manifest_store(
         manifest,
-        trust_settings=build_c2pa_trust_settings(trust_cert=[c2pa_trust_bundle]),
+        trust_settings=trust,
+        asset_path=dcm,
+        asset_mime=c2pa_asset_mime(FileFormat.DICOM),
     )
     assert validation.health_manifest is not None
     assert validation.health_manifest.format == "dicom"
     assert validation.claim_signature_valid is True
 
-    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[c2pa_trust_bundle]))
+    result = verify_file(dcm, trust_settings=trust)
     assert result.status == VerificationStatus.VALID
 
 
@@ -101,6 +106,14 @@ def test_claim_validation_rejects_tampered_assertions():
         }
     }
     assert _claim_signature_valid(results) is False
-    # The carrier data-hash mismatch is structural in the detached model and ignored.
+    # dataHash.mismatch is ignored for the claim-signature flag (content integrity
+    # is reported separately via asset_hard_binding_valid).
     results["activeManifest"]["failure"] = [{"code": "assertion.dataHash.mismatch"}]
-    assert _claim_signature_valid(results) is True
+    assert (
+        _claim_signature_valid(
+            results,
+            ignore_codes=frozenset({"assertion.dataHash.mismatch"}),
+        )
+        is True
+    )
+    assert _claim_signature_valid(results) is False
