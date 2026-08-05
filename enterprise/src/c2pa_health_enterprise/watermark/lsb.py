@@ -11,6 +11,8 @@ covers the watermarked pixels.
 
 from __future__ import annotations
 
+from itertools import permutations, product
+
 import numpy as np
 
 _MAGIC = b"C2PW"
@@ -63,3 +65,27 @@ def extract_payload(pixels: np.ndarray) -> bytes | None:
         return None
     message = _bits_to_bytes((flat[:total_bits] & 1).astype(np.uint8))
     return message[_HEADER_BYTES:]
+
+
+def extract_payload_any_orientation(pixels: np.ndarray) -> bytes | None:
+    """Extract a payload from an array whose axes may have been permuted or flipped.
+
+    Lossless reorientation (e.g. a NIfTI RAS canonicalization: axis transposes and
+    flips) preserves voxel values but scrambles the flattening order the LSB
+    watermark relies on. Trying every axis permutation and flip combination
+    (48 candidates for 3-D) undoes any such reorientation. Interpolating
+    resampling still destroys the watermark — this only recovers value-preserving
+    transforms.
+    """
+    if not np.issubdtype(pixels.dtype, np.integer):
+        return None
+    for perm in permutations(range(pixels.ndim)):
+        transposed = np.transpose(pixels, perm)
+        for flips in product((False, True), repeat=pixels.ndim):
+            candidate = transposed[
+                tuple(slice(None, None, -1) if flip else slice(None) for flip in flips)
+            ]
+            payload = extract_payload(candidate)
+            if payload is not None:
+                return payload
+    return None

@@ -14,6 +14,7 @@ from c2pa_health_enterprise.watermark import (
     WatermarkCapacityError,
     embed_payload,
     extract_payload,
+    extract_payload_any_orientation,
 )
 
 
@@ -29,6 +30,18 @@ def test_lsb_round_trip():
 def test_lsb_no_watermark_returns_none():
     pixels = np.zeros((32, 32), dtype=np.uint16)
     assert extract_payload(pixels) is None
+
+
+def test_orientation_search_recovers_reoriented_volume():
+    rng = np.random.default_rng(seed=11)
+    volume = rng.integers(0, 4096, size=(20, 30, 40), dtype=np.int16)
+    payload = b"\x01\x02\x03\x04" * 4
+    marked = embed_payload(volume, payload)
+
+    reoriented = np.transpose(marked, (2, 0, 1))[::-1, :, ::-1]
+    assert extract_payload(reoriented) is None  # naive order is scrambled
+    assert extract_payload_any_orientation(reoriented) == payload
+    assert extract_payload_any_orientation(marked) == payload  # identity still works
 
 
 def test_lsb_capacity_error():

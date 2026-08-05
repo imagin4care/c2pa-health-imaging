@@ -5,6 +5,7 @@ from c2pa_health_enterprise.watermark.lsb import (
     WatermarkCapacityError,
     embed_payload,
     extract_payload,
+    extract_payload_any_orientation,
 )
 from c2pa_health_enterprise.watermark.repository import (
     CloudProvenanceRepository,
@@ -21,4 +22,5 @@ __all__ = [
     "WatermarkCapacityError",
     "embed_payload",
     "extract_payload",
+    "extract_payload_any_orientation",
 ]
