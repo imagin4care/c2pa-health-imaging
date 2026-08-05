@@ -6,10 +6,9 @@ from scipy import ndimage
 
 from c2pa_health_enterprise.fingerprint import (
     FingerprintError,
+    WEAK_BITS,
     compute_fingerprint,
 )
-
-WEAK_BITS = 12
 
 
 # --- distortion helpers (in-plane, applied per slice) -----------------------
@@ -114,3 +113,55 @@ def test_degenerate_images_raise(phantom_volume: np.ndarray):
         compute_fingerprint(np.zeros((2, 16, 16)))
     with pytest.raises(FingerprintError):
         compute_fingerprint(np.zeros((2, 2, 2, 2)))
+
+
+# --- keying tests ------------------------------------------------------------
+
+from c2pa_health_enterprise.fingerprint import Fingerprint  # noqa: E402
+from c2pa_health_enterprise.fingerprint.keying import (  # noqa: E402
+    MAX_PROBES,
+    candidate_codes,
+    derive_key,
+)
+
+SECRET = "test-project-secret"
+PROJECT = "hospital-a"
+
+
+def test_derive_key_is_deterministic_and_bound_to_inputs():
+    key = derive_key(42, project_secret=SECRET, project_id=PROJECT)
+    assert key == derive_key(42, project_secret=SECRET, project_id=PROJECT)
+    assert len(key) == 64 and all(c in "0123456789abcdef" for c in key)
+    assert key != derive_key(43, project_secret=SECRET, project_id=PROJECT)
+    assert key != derive_key(42, project_secret="other-secret", project_id=PROJECT)
+    assert key != derive_key(42, project_secret=SECRET, project_id="other-hospital")
+
+
+def _make_fingerprint(code: int) -> Fingerprint:
+    # Bit i has confidence (i + 1) / 64: bit 0 is weakest, bit 63 strongest.
+    return Fingerprint(code=code, confidences=(np.arange(64) + 1) / 64.0)
+
+
+def test_enumeration_yields_exact_code_first():
+    fingerprint = _make_fingerprint(code=0xDEADBEEF)
+    assert next(candidate_codes(fingerprint)) == 0xDEADBEEF
+
+
+def test_enumeration_reaches_weak_bit_flips_but_not_strong():
+    fingerprint = _make_fingerprint(code=0)
+    candidates = set(candidate_codes(fingerprint))
+    assert len(candidates) <= MAX_PROBES
+    assert (1 << 0) in candidates  # weakest bit flipped: reachable
+    assert (1 << 0 | 1 << 5 | 1 << 11) in candidates  # subset of the 12 weakest
+    assert (1 << 12) not in candidates  # 13th-weakest alone: out of budget
+    assert (1 << 63) not in candidates  # strong bit: never enumerated
+
+
+def test_enumeration_is_best_first():
+    fingerprint = _make_fingerprint(code=0)
+    ordered = list(candidate_codes(fingerprint))
+    assert len(ordered) == len(set(ordered))  # no duplicate probes
+    # Flipping only bit 0 (cheapest) must come before flipping only bit 11
+    # (dearest single flip), which must come before the all-12-bit flip (dearest).
+    assert ordered.index(1 << 0) < ordered.index(1 << 11)
+    assert ordered[-1] == (1 << 12) - 1
