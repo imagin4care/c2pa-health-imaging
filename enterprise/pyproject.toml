@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "c2pa-health-imaging-enterprise"
 version = "0.0.1"
-description = "Enterprise Compliance Engine for c2pa-health-imaging: managed PKI, durable watermark credentials, regulatory reporting, and high-throughput APIs."
+description = "Enterprise Compliance Engine for c2pa-health-imaging: managed PKI, durable fingerprint credentials, regulatory reporting, and high-throughput APIs."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Imagin4Care" }]
-keywords = ["dicom", "nifti", "provenance", "c2pa", "mdr", "ai-act", "pki", "watermark"]
+keywords = ["dicom", "nifti", "provenance", "c2pa", "mdr", "ai-act", "pki", "fingerprint"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Healthcare Industry",

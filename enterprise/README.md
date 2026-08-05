@@ -31,16 +31,16 @@ crl = ca.crl_pem()                                      # signed CRL for distrib
 `PKIServiceClient` provides the same operations against the hosted CA service via CSR
 enrollment — private keys are generated on-device and never leave it.
 
-### 2. Durable credentials — keyed Fourier-Mellin watermark + C2PA (`c2pa_health_enterprise.watermark`)
+### 2. Durable credentials — keyed robust fingerprint + C2PA (`c2pa_health_enterprise.fingerprint`)
 
 Detached manifests can be stripped by non-compliant viewers or PACS re-saves. The
-durable credential service embeds an invisible **keyed Fourier-Mellin watermark**
-into the pixel data *before* signing, and archives the manifest in a provenance
-repository keyed by the watermark ID. If the sidecar is lost, verification
-transparently recovers it:
+durable credential service computes a **transform-invariant fingerprint** of the
+unmodified pixel data, keys it with the project secret, and archives the manifest
+in a provenance repository under that key. Pixels are never touched. If the
+sidecar is lost, verification transparently recovers it:
 
 ```python
-from c2pa_health_enterprise.watermark import DurableCredentialService, LocalProvenanceRepository
+from c2pa_health_enterprise.fingerprint import DurableCredentialService, LocalProvenanceRepository
 
 service = DurableCredentialService(
     LocalProvenanceRepository("/var/provenance"),
@@ -52,66 +52,43 @@ protected = service.protect_dicom("scan.dcm", key, cert, cert_chain=chain)
 result = service.verify_with_recovery(protected.file_path, trust_settings=trust)
 ```
 
-**How it works.** The mark lives in the Fourier magnitude on a log-polar (Mellin)
-lattice — the domain where rotation and scale become translations rather than
-destruction. Each payload bit is the contrast between two adjacent cells, which
-cancels local spectrum structure; cells are laid out from an HMAC of the project
-secret, and the provenance id is carried in an HMAC-signed frame spread across the
-volume's slices, so every chunk is recovered by combining evidence from many slices.
-Embedding verifies each slice against its own read-back and raises the contrast only
-where the anatomy masks the mark, so quiet slices stay barely touched. Extraction
-searches whole-cell angular offsets, which is what makes an in-plane rotation
-recoverable rather than fatal.
+**How it works.** The fingerprint is a 64-bit code from the image's log-polar
+Fourier spectrum: the FFT magnitude discards translation, log-polar resampling
+turns rotation and uniform scale into axis shifts, and a second FFT magnitude
+discards those shifts. Coarse spectrum coefficients thresholded against their
+median give the code plus a per-bit confidence. The repository key is
+`HMAC-SHA256(project_secret, project_id || code)`. At lookup time the query
+enumerates flip-subsets of its 12 least-confident bits best-first and probes the
+repository per candidate, so mild distortions (which only flip weak bits) still
+resolve, while shear or anisotropic scaling flips strong bits and exhausts
+without a hit.
 
-**Security properties.** Extraction requires the project secret — without it the
-mark cannot be located, read, or forged. A wrong secret, a scrubbed mark, or a
-forged pattern all fail closed (no id returned) rather than resolving to another
-record. Keep `project_secret` in the enterprise service; never ship it with images.
+**Security properties.** Without the project secret a lookup key can be neither
+computed from an image nor forged: a wrong secret, a foreign project id, or an
+affine-distorted image all fail closed (no id returned) rather than resolving to
+another record. Keep `project_secret` in the enterprise service; never ship it
+with images.
 
-**Measured behaviour** on a real 288×512×512 uint16 MR volume (PSNR 32.2 dB;
-watermark + signature over 151 MB takes ~38 s, extraction ~6 s):
+**Retrieval behaviour** (synthetic 40×256×256 phantom, see
+`tests/test_fingerprint.py`):
 
-| Condition | Provenance id recovered |
-|-----------|------------------------|
+| Query image | Provenance id recovered |
+|-------------|------------------------|
+| Unmodified | ✅ |
 | Sidecar stripped, manifest recovered, signature re-verified | ✅ (`valid`) |
-| DICOM → NIfTI conversion | ✅ |
-| LSB scrub attack (randomize every low bit) | ✅ |
-| Leading slices cropped | ✅ |
-| Additive Gaussian noise, σ up to 10 | ✅ |
-| 90° in-plane rotation | ✅ |
-| Unwatermarked control | — (correctly none) |
-| Read attempt without the project secret | — (correctly none) |
+| Bilinear resampling (×0.70 and ×1.25) | ✅ |
+| In-plane rotation 12° + translation 10 px | ✅ |
+| Border crop ~15 % per side | ✅ |
+| Shear 0.25 | — (correctly none) |
+| Anisotropic scale 1.0×1.3 | — (correctly none) |
+| Lookup without the project secret | — (correctly none) |
 
-**Removal with the shared key.** Holding the project secret is enough to strip the
-mark and hand out a clean study, or to re-mark a volume without stacking marks:
-
-```python
-removed_id = service.unprotect_dicom("scan.dcm")   # None if not marked under this key
-```
-
-Removal divides each cell's magnitude by the factor embedding multiplied it with,
-after the mark authenticates — so it is refused on unmarked volumes and on volumes
-marked under a different secret, and cannot be used to blindly scrub someone else's
-provenance. On the 288×512×512 MR volume the mark is undetectable afterwards and
-pixels return to within a mean of 1.6 levels of the original (45% bit-identical).
-It is not bit-exact: rounding to integer pixels at embed and at removal is not
-invertible, and the per-slice strength is inferred rather than stored.
-
-**Watermark strength.** `alpha` is the cell contrast depth. The default escalates
-per slice up to what that slice needs. A fixed low `alpha` (`verify=False`) is much
-less visible but was **not** recoverable on real MR data in testing — at fixed
-strength, extraction failed at every value up to 0.2, because anatomy correlates
-across slices so host structure does not average out of the accumulated evidence.
-Sub-0.01 marks are therefore only viable for *detecting* a mark, not for recovering
-an authenticated payload; see the note in `fmt/embed.py`.
-
-**Capacity requirement.** The payload needs enough spectrum to sit in: slices must
-be about **256×256 or larger** with genuine broadband content, and the volume needs
-at least three slices per chunk. `WatermarkCapacityError` is raised otherwise rather
-than embedding something unreadable. Small-matrix volumes (e.g. 52×67) are below the
-floor, and upsampling them does not help — interpolation adds no spectral content.
-Requires uncompressed transfer syntaxes. `CloudProvenanceRepository` targets the
-hosted repository.
+Because nothing is embedded, there is nothing to remove: releasing a clean study
+is just not registering it, and re-protecting a volume never stacks marks.
+`CloudProvenanceRepository` targets the hosted repository; note that lookup
+issues up to 4096 key probes, which is free against the local repository but
+argues for a batch-probe endpoint before using enumeration against the hosted
+service.
 
 ### 3. Automated regulatory reporting (`c2pa_health_enterprise.reporting`)
 

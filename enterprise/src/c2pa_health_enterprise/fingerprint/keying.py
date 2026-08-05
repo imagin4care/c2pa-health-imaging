@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from collections.abc import Iterator
 from itertools import combinations
-from typing import Iterator
 
 import numpy as np
 

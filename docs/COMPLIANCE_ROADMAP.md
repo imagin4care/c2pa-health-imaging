@@ -87,7 +87,7 @@ describe a web validator and Docker compose stack that are not present in the re
   manipulated** content, and no machine-readable "this is AI-generated" flag. C2PA's `digitalSourceType`
   (e.g. `trainedAlgorithmicMedia`) has no equivalent here.
 - **Robustness (Recital 133): weak.** The NIfTI sidecar and DICOM private block are **trivially strippable**;
-  there is no watermark or soft binding, so the provenance mark is not "robust and difficult to remove".
+  the open core has no soft binding, so provenance does not survive sidecar stripping (the enterprise fingerprint service addresses this).
 - **Article 12 (continuous traceability): partial.** Process chain is captured *at sign time* only. There is
   no append-only / tamper-evident lifecycle log, and timestamps are not trustworthy (see §3.2).
 - **Article 10 (dataset-level governance): out of scope today.** The tool operates per-artifact; it has no
@@ -135,7 +135,7 @@ Priority key: **P0** = correctness/consistency now · **P1** = trust/compliance 
 ### P3 — Advanced AI Act features
 11. ~~**AI-generation marking (Art. 50)**~~ **Done (per-action)** — `source_type` on process actions maps to
     `digitalSourceType` in `c2pa.actions` (IPTC vocabulary); region-level marking still open.
-12. **Soft binding / watermark** for robustness (Recital 133) so marks survive sidecar stripping/re-encode.
+12. **Soft binding / keyed fingerprint** for robustness (Recital 133) so provenance survives sidecar stripping/re-encode.
 13. **Training/mining consent assertion** (`c2pa.training-mining`) for Art. 53 opt-out signalling.
 14. **Dataset-level provenance** profile (origin, selection criteria, bias notes) for Art. 10 governance docs.
 

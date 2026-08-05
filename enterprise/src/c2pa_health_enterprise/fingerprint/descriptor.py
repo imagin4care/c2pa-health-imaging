@@ -137,7 +137,7 @@ def _canonicalize(pixels: np.ndarray) -> np.ndarray:
         raise FingerprintError("constant image has no fingerprint")
     image = (image - image.mean()) / std
     window = np.hanning(CANONICAL_SIZE)
-    return image * np.outer(window, window)
+    return np.asarray(image * np.outer(window, window))
 
 
 def _center_crop(array: np.ndarray, max_h: int, max_w: int) -> np.ndarray:
@@ -176,7 +176,7 @@ def _log_polar(spectrum: np.ndarray) -> np.ndarray:
     rr, aa = np.meshgrid(radii, angles)
     ys = center + rr * np.sin(aa)
     xs = center + rr * np.cos(aa)
-    return ndimage.map_coordinates(spectrum, [ys, xs], order=1)
+    return np.asarray(ndimage.map_coordinates(spectrum, [ys, xs], order=1))
 
 
 def _normalize_rows(grid: np.ndarray) -> np.ndarray:
@@ -187,7 +187,7 @@ def _normalize_rows(grid: np.ndarray) -> np.ndarray:
     docstring step 5.
     """
     row_mean = grid.mean(axis=1, keepdims=True)
-    return grid / np.maximum(row_mean, 1e-9)
+    return np.asarray(grid / np.maximum(row_mean, 1e-9))
 
 
 def _quantize(features: np.ndarray) -> Fingerprint:

@@ -24,7 +24,7 @@ depends on the open core.
 | Feature | Problem it solves | Module |
 |---------|-------------------|--------|
 | **Managed PKI** | Managing root CAs and issuing certificates across hundreds of hospital edge devices is a massive security risk. The managed CA provisions, rotates, and revokes device credentials so every signature chains to a central, verifiable authority. | `enterprise/pki/` |
-| **Durable credentials (watermark + C2PA)** | Sidecar manifests can be stripped by non-compliant DICOM viewers or PACS re-saves. An invisible watermark embedded in the pixel data survives routing and lets the service look up the original provenance record in a secure repository. | `enterprise/watermark/` |
+| **Durable credentials (fingerprint + C2PA)** | Sidecar manifests can be stripped by non-compliant DICOM viewers or PACS re-saves. A keyed transform-invariant fingerprint of the unmodified pixel data lets the service look up the original provenance record in a secure repository — no pixels are modified. | `enterprise/fingerprint/` |
 | **Automated regulatory reporting** | The EU AI Act requires post-market surveillance and data-governance documentation for high-risk systems. The engine ingests C2PA telemetry and formats audit-ready reports for Notified Body reviews (model usage, AI-marked content, verification failures, clinician intervention rates). | `enterprise/reporting/` |
 | **High-throughput cloud APIs** | Local CLI tooling is too slow for millions of scans. Load-balanced REST APIs batch-sign and batch-verify large cohorts while maintaining cryptographic custody. | `enterprise/api/` |
 
@@ -32,4 +32,4 @@ depends on the open core.
 
 The enterprise package never forks the cryptography: signing, binding, and verification are
 the same audited open-core code paths. Enterprise adds identity (managed PKI), durability
-(watermarks), scale (APIs), and compliance evidence (reporting) around them.
+(fingerprints), scale (APIs), and compliance evidence (reporting) around them.

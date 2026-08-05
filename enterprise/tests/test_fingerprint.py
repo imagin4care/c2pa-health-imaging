@@ -5,11 +5,10 @@ import pytest
 from scipy import ndimage
 
 from c2pa_health_enterprise.fingerprint import (
-    FingerprintError,
     WEAK_BITS,
+    FingerprintError,
     compute_fingerprint,
 )
-
 
 # --- distortion helpers (in-plane, applied per slice) -----------------------
 
