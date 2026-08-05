@@ -165,3 +165,141 @@ def test_enumeration_is_best_first():
     # (dearest single flip), which must come before the all-12-bit flip (dearest).
     assert ordered.index(1 << 0) < ordered.index(1 << 11)
     assert ordered[-1] == (1 << 12) - 1
+
+
+# --- durable credential service tests ----------------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from c2pa_health_imaging.binding import VerificationStatus  # noqa: E402
+from c2pa_health_imaging.crypto.trust import build_c2pa_trust_settings  # noqa: E402
+from tests.dicom.helpers import make_test_dataset, save_test_dataset  # noqa: E402
+
+from c2pa_health_enterprise.fingerprint import (  # noqa: E402
+    DurableCredentialService,
+    LocalProvenanceRepository,
+)
+from c2pa_health_enterprise.pki.ca import ManagedCertificateAuthority  # noqa: E402
+
+
+@pytest.fixture()
+def service(tmp_path: Path) -> DurableCredentialService:
+    return DurableCredentialService(
+        LocalProvenanceRepository(tmp_path / "repo"),
+        project_secret=SECRET,
+        project_id=PROJECT,
+    )
+
+
+def _protect(service, managed_ca, dicom_path):
+    credential = managed_ca.issue_device_credential("pacs-gw-01")
+    return service.protect_dicom(
+        dicom_path,
+        credential.private_key,
+        credential.certificate,
+        cert_chain=credential.certificate_chain,
+    )
+
+
+def _save_volume(volume: np.ndarray, path: Path) -> Path:
+    ds = make_test_dataset(volume[0])
+    ds.NumberOfFrames = volume.shape[0]
+    ds.Rows = volume.shape[1]
+    ds.Columns = volume.shape[2]
+    ds.PixelData = volume.astype("<i2").tobytes()
+    ds.PixelRepresentation = 1
+    save_test_dataset(ds, str(path))
+    return path
+
+
+def test_protect_does_not_modify_pixels(
+    service, managed_ca, phantom_dicom, phantom_volume
+):
+    import pydicom
+
+    _protect(service, managed_ca, phantom_dicom)
+    assert np.array_equal(
+        pydicom.dcmread(str(phantom_dicom)).pixel_array, phantom_volume
+    )
+
+
+def test_lookup_unmodified_image(service, managed_ca, phantom_dicom):
+    protected = _protect(service, managed_ca, phantom_dicom)
+    assert service.lookup_provenance_id(phantom_dicom) == protected.provenance_id
+
+
+def test_lookup_resampled_image(
+    service, managed_ca, phantom_dicom, phantom_volume, tmp_path
+):
+    protected = _protect(service, managed_ca, phantom_dicom)
+    for factor in (180 / 256, 320 / 256):
+        query = _save_volume(
+            _resample(phantom_volume, factor), tmp_path / f"resampled_{factor:.2f}.dcm"
+        )
+        assert service.lookup_provenance_id(query) == protected.provenance_id
+
+
+def test_lookup_rotated_translated_image(
+    service, managed_ca, phantom_dicom, phantom_volume, tmp_path
+):
+    protected = _protect(service, managed_ca, phantom_dicom)
+    query = _save_volume(_rotate_translate(phantom_volume), tmp_path / "moved.dcm")
+    assert service.lookup_provenance_id(query) == protected.provenance_id
+
+
+def test_lookup_cropped_image(
+    service, managed_ca, phantom_dicom, phantom_volume, tmp_path
+):
+    protected = _protect(service, managed_ca, phantom_dicom)
+    query = _save_volume(_crop(phantom_volume), tmp_path / "cropped.dcm")
+    assert service.lookup_provenance_id(query) == protected.provenance_id
+
+
+def test_affine_transformed_image_is_not_retrieved(
+    service, managed_ca, phantom_dicom, phantom_volume, tmp_path
+):
+    _protect(service, managed_ca, phantom_dicom)
+    for name, distorted in (
+        ("shear", _shear(phantom_volume)),
+        ("stretch", _stretch(phantom_volume)),
+    ):
+        query = _save_volume(distorted, tmp_path / f"{name}.dcm")
+        assert service.lookup_provenance_id(query) is None, f"{name} resolved a record"
+
+
+def test_wrong_secret_finds_nothing(managed_ca, phantom_dicom, tmp_path):
+    repo = LocalProvenanceRepository(tmp_path / "repo")
+    owner = DurableCredentialService(
+        repo, project_secret=SECRET, project_id=PROJECT
+    )
+    _protect(owner, managed_ca, phantom_dicom)
+    intruder = DurableCredentialService(
+        repo, project_secret="not-the-secret", project_id=PROJECT
+    )
+    assert intruder.lookup_provenance_id(phantom_dicom) is None
+
+
+def test_durable_credentials_survive_sidecar_stripping(
+    tmp_path: Path,
+    managed_ca: ManagedCertificateAuthority,
+    phantom_dicom: Path,
+    trust_anchor_file: Path,
+):
+    service = DurableCredentialService(
+        LocalProvenanceRepository(tmp_path / "repo"),
+        project_secret=SECRET,
+        project_id=PROJECT,
+    )
+    protected = _protect(service, managed_ca, phantom_dicom)
+    trust = build_c2pa_trust_settings(trust_cert=[trust_anchor_file])
+
+    assert (
+        service.verify_with_recovery(protected.file_path, trust_settings=trust).status
+        == VerificationStatus.VALID
+    )
+
+    # Simulate a non-compliant PACS stripping the sidecar.
+    protected.manifest_path.unlink()
+    recovered = service.verify_with_recovery(protected.file_path, trust_settings=trust)
+    assert recovered.status == VerificationStatus.VALID
+    assert service.lookup_provenance_id(protected.file_path) == protected.provenance_id

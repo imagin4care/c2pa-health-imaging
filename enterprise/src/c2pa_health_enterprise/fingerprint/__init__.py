@@ -6,6 +6,10 @@ from c2pa_health_enterprise.fingerprint.descriptor import (
     FingerprintError,
     compute_fingerprint,
 )
+from c2pa_health_enterprise.fingerprint.durable import (
+    DurableCredentialService,
+    ProtectedAsset,
+)
 from c2pa_health_enterprise.fingerprint.keying import (
     MAX_PROBES,
     WEAK_BITS,
@@ -21,10 +25,12 @@ from c2pa_health_enterprise.fingerprint.repository import (
 __all__ = [
     "CODE_BITS",
     "CloudProvenanceRepository",
+    "DurableCredentialService",
     "Fingerprint",
     "FingerprintError",
     "LocalProvenanceRepository",
     "MAX_PROBES",
+    "ProtectedAsset",
     "ProvenanceRepository",
     "WEAK_BITS",
     "candidate_codes",
