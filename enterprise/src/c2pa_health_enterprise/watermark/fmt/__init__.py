@@ -15,15 +15,18 @@ from c2pa_health_enterprise.watermark.fmt.embed import (
     embed_volume,
 )
 from c2pa_health_enterprise.watermark.fmt.extract import ExtractResult, extract_volume
+from c2pa_health_enterprise.watermark.fmt.remove import RemoveResult, remove_volume
 
 __all__ = [
     "DEFAULT_ALPHA",
     "CellCapacityError",
     "ExtractResult",
+    "RemoveResult",
     "WatermarkCapacityError",
     "best_lattice",
     "derive_keys",
     "describe_capacity",
     "embed_volume",
     "extract_volume",
+    "remove_volume",
 ]

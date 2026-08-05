@@ -34,6 +34,7 @@ from c2pa_health_enterprise.watermark.fmt import (
     WatermarkCapacityError,
     embed_volume,
     extract_volume,
+    remove_volume,
 )
 from c2pa_health_enterprise.watermark.repository import ProvenanceRepository
 
@@ -125,6 +126,33 @@ class DurableCredentialService:
         )
         if not result.success or result.payload_body is None:
             return None
+        return uuid.UUID(bytes=result.payload_body).hex
+
+    def unprotect_dicom(
+        self,
+        file_path: str | Path,
+        *,
+        out_path: str | Path | None = None,
+    ) -> str | None:
+        """Strip the watermark from a DICOM file, returning the provenance id removed.
+
+        For releasing a clean study, or re-marking a volume without stacking marks.
+        Returns None when the file carries no watermark under this project secret;
+        the file is left untouched in that case.
+        """
+        file_path = Path(file_path)
+        ds = pydicom.dcmread(str(file_path))
+        pixels = ds.pixel_array
+        result = remove_volume(
+            pixels,
+            project_secret=self._project_secret,
+            project_id=self._project_id,
+            alpha=self._alpha,
+        )
+        if not result.success or result.volume is None:
+            return None
+        ds.PixelData = result.volume.astype(pixels.dtype).tobytes()
+        ds.save_as(str(Path(out_path) if out_path else file_path), enforce_file_format=True)
         return uuid.UUID(bytes=result.payload_body).hex
 
     def recover_manifest(

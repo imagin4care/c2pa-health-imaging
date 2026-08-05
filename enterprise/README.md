@@ -82,6 +82,29 @@ watermark + signature over 151 MB takes ~38 s, extraction ~6 s):
 | Unwatermarked control | — (correctly none) |
 | Read attempt without the project secret | — (correctly none) |
 
+**Removal with the shared key.** Holding the project secret is enough to strip the
+mark and hand out a clean study, or to re-mark a volume without stacking marks:
+
+```python
+removed_id = service.unprotect_dicom("scan.dcm")   # None if not marked under this key
+```
+
+Removal divides each cell's magnitude by the factor embedding multiplied it with,
+after the mark authenticates — so it is refused on unmarked volumes and on volumes
+marked under a different secret, and cannot be used to blindly scrub someone else's
+provenance. On the 288×512×512 MR volume the mark is undetectable afterwards and
+pixels return to within a mean of 1.6 levels of the original (45% bit-identical).
+It is not bit-exact: rounding to integer pixels at embed and at removal is not
+invertible, and the per-slice strength is inferred rather than stored.
+
+**Watermark strength.** `alpha` is the cell contrast depth. The default escalates
+per slice up to what that slice needs. A fixed low `alpha` (`verify=False`) is much
+less visible but was **not** recoverable on real MR data in testing — at fixed
+strength, extraction failed at every value up to 0.2, because anatomy correlates
+across slices so host structure does not average out of the accumulated evidence.
+Sub-0.01 marks are therefore only viable for *detecting* a mark, not for recovering
+an authenticated payload; see the note in `fmt/embed.py`.
+
 **Capacity requirement.** The payload needs enough spectrum to sit in: slices must
 be about **256×256 or larger** with genuine broadband content, and the volume needs
 at least three slices per chunk. `WatermarkCapacityError` is raised otherwise rather

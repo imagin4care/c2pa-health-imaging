@@ -22,6 +22,17 @@ from c2pa_health_enterprise.watermark.fmt.crypto import (
 # Cell contrast depth. 0.3 reads back every bit exactly on 256x256 and larger
 # slices while keeping the change to a couple of intensity levels; 0.15 already
 # starts losing bits on smaller slices.
+#
+# Much weaker marks are not usable for carrying a payload. A sub-0.01 contrast does
+# reach the pixels (it moves ~11% of them by a level or two on 16-bit MR), but
+# recovering an authenticated payload from it fails: anatomy is correlated from
+# slice to slice, so host structure does not average out of the accumulated
+# evidence the way independent noise would. Measured on a 288x512x512 MR volume,
+# fixed-strength embedding failed to authenticate at every alpha up to 0.2, and
+# secret-signed per-slice spreading -- which does cancel host bias -- still only
+# reached ~0.69 bit accuracy at alpha=0.008, against the 192-of-192 correct bits an
+# HMAC needs. Sub-0.01 strengths therefore suit mark *detection*, not payload
+# recovery; that would need host-cancelling spreading plus error-correcting coding.
 DEFAULT_ALPHA = 0.3
 
 # Each chunk must be carried by at least this many slices so majority voting can
@@ -29,8 +40,10 @@ DEFAULT_ALPHA = 0.3
 MIN_SLICES_PER_CHUNK = 3
 
 # Per-slice contrast escalation when a slice does not decode at the base strength.
+# Capped below 1.0: at alpha >= 1 the paired cell's factor (1 - alpha) turns
+# negative, which is not a magnitude and cannot be inverted on removal.
 ALPHA_GROWTH = 1.6
-MAX_ALPHA = 2.0
+MAX_ALPHA = 0.9
 MAX_ALPHA_ATTEMPTS = 6
 
 
@@ -123,9 +136,16 @@ def embed_volume(
     project_secret: str,
     project_id: str,
     alpha: float = DEFAULT_ALPHA,
+    verify: bool = True,
     slice_axis: int | None = None,
 ) -> np.ndarray:
-    """Embed an HMAC-authenticated payload across the slices of a volume."""
+    """Embed an HMAC-authenticated payload across the slices of a volume.
+
+    With ``verify`` set, each slice's contrast is raised until that slice decodes
+    on its own, which is what makes detailed anatomy readable. Turn it off to hold
+    every slice at exactly ``alpha`` -- weaker and content-dependent, but the
+    strength is then known rather than per-slice, which some workflows prefer.
+    """
     keys = derive_keys(project_secret, project_id)
     frame = pack_signed_frame(
         payload_body, mac_key=keys.mac_key, project_id=project_id
@@ -163,9 +183,14 @@ def embed_volume(
     out = np.empty_like(work)
     for z in range(work.shape[0]):
         bits = plan.chunk_bits(frame_bits, z % plan.chunk_count)
-        out[z], _ = embed_slice_verified(
-            work[z], bits, lattice=lattice, pairs=pairs, masks=masks, alpha=alpha
-        )
+        if verify:
+            out[z], _ = embed_slice_verified(
+                work[z], bits, lattice=lattice, pairs=pairs, masks=masks, alpha=alpha
+            )
+        else:
+            out[z] = embed_slice_bits(
+                work[z], bits, lattice=lattice, pairs=pairs, masks=masks, alpha=alpha
+            )
 
     if volume.ndim == 2:
         return out[0]

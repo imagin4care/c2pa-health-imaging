@@ -4,10 +4,12 @@ from c2pa_health_enterprise.watermark.durable import DurableCredentialService, P
 from c2pa_health_enterprise.watermark.fmt import (
     DEFAULT_ALPHA,
     ExtractResult,
+    RemoveResult,
     WatermarkCapacityError,
     describe_capacity,
     embed_volume,
     extract_volume,
+    remove_volume,
 )
 from c2pa_health_enterprise.watermark.repository import (
     CloudProvenanceRepository,
@@ -23,8 +25,10 @@ __all__ = [
     "LocalProvenanceRepository",
     "ProtectedAsset",
     "ProvenanceRepository",
+    "RemoveResult",
     "WatermarkCapacityError",
     "describe_capacity",
     "embed_volume",
     "extract_volume",
+    "remove_volume",
 ]

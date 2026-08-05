@@ -16,6 +16,7 @@ from c2pa_health_enterprise.watermark import (
     describe_capacity,
     embed_volume,
     extract_volume,
+    remove_volume,
 )
 
 SECRET = "test-project-secret"
@@ -118,6 +119,38 @@ def test_survives_moderate_gaussian_noise(phantom_volume: np.ndarray):
     result = extract_volume(noisy, project_secret=SECRET, project_id=PROJECT)
     assert result.success
     assert result.payload_body == payload
+
+
+def test_key_holder_can_remove_the_watermark(phantom_volume: np.ndarray):
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    embed_delta = np.abs(marked.astype(np.int64) - phantom_volume.astype(np.int64))
+
+    result = remove_volume(marked, project_secret=SECRET, project_id=PROJECT)
+    assert result.success
+    assert result.payload_body == payload
+
+    residual = np.abs(result.volume.astype(np.int64) - phantom_volume.astype(np.int64))
+    # Removal restores the original far more closely than the mark disturbed it.
+    assert residual.mean() < embed_delta.mean() / 10
+    # And the mark is gone, not merely weakened.
+    assert not extract_volume(
+        result.volume, project_secret=SECRET, project_id=PROJECT
+    ).success
+
+
+def test_removal_refused_without_the_secret(phantom_volume: np.ndarray):
+    marked = embed_volume(
+        phantom_volume, uuid.uuid4().bytes, project_secret=SECRET, project_id=PROJECT
+    )
+    assert not remove_volume(
+        marked, project_secret="not-the-secret", project_id=PROJECT
+    ).success
+    assert not remove_volume(
+        phantom_volume, project_secret=SECRET, project_id=PROJECT
+    ).success
 
 
 def test_volume_too_small_raises_capacity_error():
