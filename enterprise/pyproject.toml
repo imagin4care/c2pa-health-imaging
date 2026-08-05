@@ -21,6 +21,7 @@ dependencies = [
     "c2pa-health-imaging>=0.0.1",
     "cryptography>=46.0.5,<47",
     "numpy>=1.24,<3",
+    "scipy>=1.10,<2",
     "pydicom>=3.0.0,<4",
     "fastapi>=0.110,<1",
     "uvicorn>=0.27,<1",

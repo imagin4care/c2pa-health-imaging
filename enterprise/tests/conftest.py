@@ -32,21 +32,27 @@ def dicom_file(tmp_path: Path) -> Path:
 
 @pytest.fixture(scope="session")
 def phantom_volume() -> np.ndarray:
-    """Clinical-scale synthetic volume: 40 slices at 256x256, int16."""
+    """Clinical-scale synthetic volume with anisotropic structure, 40x256x256 int16."""
     rng = np.random.default_rng(seed=11)
     h = w = 256
     yy, xx = np.mgrid[:h, :w]
     body = 900.0 * np.exp(-((yy - h / 2) ** 2 + (xx - w / 2) ** 2) / (2 * (h / 3.5) ** 2))
+    # Off-center anisotropic features give the spectrum angular content, so
+    # rotation genuinely permutes the descriptor and shear genuinely breaks it.
+    ellipse = 400.0 * ((((yy - 96) / 18.0) ** 2 + ((xx - 150) / 44.0) ** 2) < 1.0)
+    lesion = 300.0 * ((((yy - 170) / 30.0) ** 2 + ((xx - 90) / 12.0) ** 2) < 1.0)
+    gradient = 0.8 * xx + 0.3 * yy
+    base = body + ellipse + lesion + gradient
     slices = [
-        np.clip(body * (0.8 + 0.4 * z / 39) + rng.normal(0, 25, (h, w)) + 150, 0, None)
+        np.clip(base * (0.8 + 0.4 * z / 39) + rng.normal(0, 25, (h, w)) + 150, 0, None)
         for z in range(40)
     ]
     return np.stack(slices).astype(np.int16)
 
 
 @pytest.fixture()
-def watermarkable_dicom(tmp_path: Path, phantom_volume: np.ndarray) -> Path:
-    """Multi-frame DICOM large enough to carry a Fourier-Mellin watermark."""
+def phantom_dicom(tmp_path: Path, phantom_volume: np.ndarray) -> Path:
+    """Multi-frame DICOM of the phantom volume."""
     ds = make_test_dataset(phantom_volume[0])
     ds.NumberOfFrames = phantom_volume.shape[0]
     ds.Rows = phantom_volume.shape[1]

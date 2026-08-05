@@ -1,4 +1,4 @@
-"""Provenance repositories: durable storage for manifests keyed by watermark ID."""
+"""Provenance repositories: durable storage for manifests keyed by fingerprint ID."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import httpx
 
 
 class ProvenanceRepository(Protocol):
-    """Stores C2PA manifest bytes keyed by the watermark provenance ID."""
+    """Stores C2PA manifest bytes keyed by the fingerprint-derived provenance ID."""
 
     def store(self, provenance_id: str, manifest_bytes: bytes) -> None: ...
 
