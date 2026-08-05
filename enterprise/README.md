@@ -31,10 +31,10 @@ crl = ca.crl_pem()                                      # signed CRL for distrib
 `PKIServiceClient` provides the same operations against the hosted CA service via CSR
 enrollment — private keys are generated on-device and never leave it.
 
-### 2. Durable credentials — watermark + C2PA (`c2pa_health_enterprise.watermark`)
+### 2. Durable credentials — keyed Fourier-Mellin watermark + C2PA (`c2pa_health_enterprise.watermark`)
 
 Detached manifests can be stripped by non-compliant viewers or PACS re-saves. The
-durable credential service embeds an invisible watermark (≤1 gray level, LSB plane)
+durable credential service embeds an invisible **keyed Fourier-Mellin watermark**
 into the pixel data *before* signing, and archives the manifest in a provenance
 repository keyed by the watermark ID. If the sidecar is lost, verification
 transparently recovers it:
@@ -42,14 +42,48 @@ transparently recovers it:
 ```python
 from c2pa_health_enterprise.watermark import DurableCredentialService, LocalProvenanceRepository
 
-service = DurableCredentialService(LocalProvenanceRepository("/var/provenance"))
+service = DurableCredentialService(
+    LocalProvenanceRepository("/var/provenance"),
+    project_secret=os.environ["PROJECT_SECRET"],
+    project_id="hospital-a",
+)
 protected = service.protect_dicom("scan.dcm", key, cert, cert_chain=chain)
 # ... sidecar stripped in transit ...
 result = service.verify_with_recovery(protected.file_path, trust_settings=trust)
 ```
 
-Requires uncompressed transfer syntaxes; the watermark survives any routing that
-preserves exact pixel values. `CloudProvenanceRepository` targets the hosted repository.
+**How it works.** The mark lives in the Fourier magnitude on a log-polar (Mellin)
+lattice — the domain where rotation and scale become translations rather than
+destruction. Each payload bit is the contrast between two adjacent cells, which
+cancels local spectrum structure; cells are laid out from an HMAC of the project
+secret, and the provenance id is carried in an HMAC-signed frame spread across the
+volume's slices, so every chunk is recovered by combining evidence from many slices.
+
+**Security properties.** Extraction requires the project secret — without it the
+mark cannot be located, read, or forged. A wrong secret, a scrubbed mark, or a
+forged pattern all fail closed (no id returned) rather than resolving to another
+record. Keep `project_secret` in the enterprise service; never ship it with images.
+
+**Measured behaviour** (40×256×256 int16 volume, distortion mean 2.4 / max 16 levels
+on a 1232-level range):
+
+| Condition | Provenance id recovered |
+|-----------|------------------------|
+| Sidecar stripped | ✅ |
+| DICOM → NIfTI conversion | ✅ |
+| LSB scrub attack (randomize every low bit) | ✅ |
+| Leading slices cropped | ✅ |
+| Unwatermarked control | — (correctly none) |
+| Read attempt without the project secret | — (correctly none) |
+| Additive Gaussian noise, σ=20 | ✗ not yet robust |
+
+**Capacity requirement.** The payload needs enough spectrum to sit in: slices must
+be about **256×256 or larger** with genuine broadband content, and the volume needs
+at least three slices per chunk. `WatermarkCapacityError` is raised otherwise rather
+than embedding something unreadable. Small-matrix volumes (e.g. 52×67) are below the
+floor, and upsampling them does not help — interpolation adds no spectral content.
+Requires uncompressed transfer syntaxes. `CloudProvenanceRepository` targets the
+hosted repository.
 
 ### 3. Automated regulatory reporting (`c2pa_health_enterprise.reporting`)
 

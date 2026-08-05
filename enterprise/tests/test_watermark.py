@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -12,70 +13,118 @@ from c2pa_health_enterprise.watermark import (
     DurableCredentialService,
     LocalProvenanceRepository,
     WatermarkCapacityError,
-    embed_payload,
-    extract_payload,
-    extract_payload_any_orientation,
+    describe_capacity,
+    embed_volume,
+    extract_volume,
 )
 
-
-def test_lsb_round_trip():
-    pixels = np.arange(4096, dtype=np.uint16).reshape(64, 64)
-    payload = b"provenance-id-0123456789abcdef"
-    marked = embed_payload(pixels, payload)
-    assert marked.shape == pixels.shape
-    assert np.max(np.abs(marked.astype(np.int32) - pixels.astype(np.int32))) <= 1
-    assert extract_payload(marked) == payload
+SECRET = "test-project-secret"
+PROJECT = "hospital-a"
 
 
-def test_lsb_no_watermark_returns_none():
-    pixels = np.zeros((32, 32), dtype=np.uint16)
-    assert extract_payload(pixels) is None
+def test_round_trip_recovers_authenticated_payload(phantom_volume: np.ndarray):
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    result = extract_volume(marked, project_secret=SECRET, project_id=PROJECT)
+
+    assert result.success
+    assert result.payload_body == payload
+    assert result.chunks_recovered == result.chunks_required
 
 
-def test_orientation_search_recovers_reoriented_volume():
-    rng = np.random.default_rng(seed=11)
-    volume = rng.integers(0, 4096, size=(20, 30, 40), dtype=np.int16)
-    payload = b"\x01\x02\x03\x04" * 4
-    marked = embed_payload(volume, payload)
-
-    reoriented = np.transpose(marked, (2, 0, 1))[::-1, :, ::-1]
-    assert extract_payload(reoriented) is None  # naive order is scrambled
-    assert extract_payload_any_orientation(reoriented) == payload
-    assert extract_payload_any_orientation(marked) == payload  # identity still works
+def test_watermark_is_visually_negligible(phantom_volume: np.ndarray):
+    marked = embed_volume(
+        phantom_volume, uuid.uuid4().bytes, project_secret=SECRET, project_id=PROJECT
+    )
+    delta = np.abs(marked.astype(np.int64) - phantom_volume.astype(np.int64))
+    signal = float(phantom_volume.max() - phantom_volume.min())
+    assert delta.mean() < 0.01 * signal
 
 
-def test_lsb_capacity_error():
-    pixels = np.zeros((2, 2), dtype=np.uint16)
+def test_wrong_secret_cannot_read_watermark(phantom_volume: np.ndarray):
+    marked = embed_volume(
+        phantom_volume, uuid.uuid4().bytes, project_secret=SECRET, project_id=PROJECT
+    )
+    assert not extract_volume(
+        marked, project_secret="not-the-secret", project_id=PROJECT
+    ).success
+    assert not extract_volume(
+        marked, project_secret=SECRET, project_id="other-hospital"
+    ).success
+
+
+def test_unwatermarked_volume_reports_nothing(phantom_volume: np.ndarray):
+    result = extract_volume(phantom_volume, project_secret=SECRET, project_id=PROJECT)
+    assert not result.success
+    assert result.payload_body is None
+
+
+def test_lsb_scrub_does_not_remove_watermark(phantom_volume: np.ndarray):
+    """The attack that erased the old LSB mark leaves this one intact."""
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    rng = np.random.default_rng(0)
+    scrubbed = (marked & ~np.array(1, dtype=marked.dtype)) | rng.integers(
+        0, 2, size=marked.shape
+    ).astype(marked.dtype)
+
+    result = extract_volume(scrubbed, project_secret=SECRET, project_id=PROJECT)
+    assert result.success
+    assert result.payload_body == payload
+
+
+def test_survives_slice_cropping(phantom_volume: np.ndarray):
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    _, plan = describe_capacity(phantom_volume)
+    # Drop leading slices so chunk assignment is rotated, not aligned.
+    cropped = marked[plan.chunk_count + 1 :]
+
+    result = extract_volume(cropped, project_secret=SECRET, project_id=PROJECT)
+    assert result.success
+    assert result.payload_body == payload
+
+
+def test_volume_too_small_raises_capacity_error():
+    tiny = np.zeros((4, 32, 32), dtype=np.int16)
     with pytest.raises(WatermarkCapacityError):
-        embed_payload(pixels, b"x" * 64)
+        embed_volume(tiny, uuid.uuid4().bytes, project_secret=SECRET, project_id=PROJECT)
 
 
 def test_durable_credentials_survive_sidecar_stripping(
     tmp_path: Path,
     managed_ca: ManagedCertificateAuthority,
-    dicom_file: Path,
+    watermarkable_dicom: Path,
     trust_anchor_file: Path,
 ):
-    repository = LocalProvenanceRepository(tmp_path / "repo")
-    service = DurableCredentialService(repository)
+    service = DurableCredentialService(
+        LocalProvenanceRepository(tmp_path / "repo"),
+        project_secret=SECRET,
+        project_id=PROJECT,
+    )
     credential = managed_ca.issue_device_credential("pacs-gw-01")
 
     protected = service.protect_dicom(
-        dicom_file,
+        watermarkable_dicom,
         credential.private_key,
         credential.certificate,
         cert_chain=credential.certificate_chain,
     )
     trust = build_c2pa_trust_settings(trust_cert=[trust_anchor_file])
 
-    # Baseline: watermarked + signed file verifies.
-    result = service.verify_with_recovery(protected.file_path, trust_settings=trust)
-    assert result.status == VerificationStatus.VALID
+    assert (
+        service.verify_with_recovery(protected.file_path, trust_settings=trust).status
+        == VerificationStatus.VALID
+    )
 
     # Simulate a non-compliant PACS stripping the sidecar.
     protected.manifest_path.unlink()
     recovered = service.verify_with_recovery(protected.file_path, trust_settings=trust)
     assert recovered.status == VerificationStatus.VALID
-
-    # The watermark alone identifies the provenance record.
     assert service.extract_provenance_id(protected.file_path) == protected.provenance_id

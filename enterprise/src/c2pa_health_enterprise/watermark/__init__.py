@@ -1,11 +1,13 @@
-"""Durable credentials: invisible watermarking paired with C2PA manifests."""
+"""Durable credentials: keyed Fourier-Mellin watermarking paired with C2PA."""
 
 from c2pa_health_enterprise.watermark.durable import DurableCredentialService, ProtectedAsset
-from c2pa_health_enterprise.watermark.lsb import (
+from c2pa_health_enterprise.watermark.fmt import (
+    DEFAULT_ALPHA,
+    ExtractResult,
     WatermarkCapacityError,
-    embed_payload,
-    extract_payload,
-    extract_payload_any_orientation,
+    describe_capacity,
+    embed_volume,
+    extract_volume,
 )
 from c2pa_health_enterprise.watermark.repository import (
     CloudProvenanceRepository,
@@ -14,13 +16,15 @@ from c2pa_health_enterprise.watermark.repository import (
 )
 
 __all__ = [
+    "DEFAULT_ALPHA",
     "CloudProvenanceRepository",
     "DurableCredentialService",
+    "ExtractResult",
     "LocalProvenanceRepository",
     "ProtectedAsset",
     "ProvenanceRepository",
     "WatermarkCapacityError",
-    "embed_payload",
-    "extract_payload",
-    "extract_payload_any_orientation",
+    "describe_capacity",
+    "embed_volume",
+    "extract_volume",
 ]
