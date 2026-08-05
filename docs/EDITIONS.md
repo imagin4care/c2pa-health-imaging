@@ -10,7 +10,7 @@ under MDR/IVDR and the EU AI Act.
 
 | Capability | Where |
 |------------|-------|
-| **Format injection & extraction (DICOM/NIfTI)** — read medical imaging files and attach detached C2PA manifests (`.c2pa` sidecars) | `dicom/`, `nifti/`, `c2pa_manifest/` |
+| Format injection & extraction (DICOM/NIfTI) — read medical imaging files and attach detached C2PA manifests (`.c2pa` sidecars) | `dicom/`, `nifti/`, `c2pa_manifest/`, `c2pa_anyfile/` (temp MIME shim) |
 | **Local signing & hashing** — decoded-pixel binding hash + ES256/COSE_Sign1 signature with a locally provided private key ("hard binding" between metadata and pixels) | `binding.py`, `crypto/`, `provenance.py` |
 | **Offline verification CLI** — check signatures and read manifests locally, no server required; timestamping (RFC 3161) is strictly opt-in via `--tsa-url` | `cli.py` (`c2pa-health verify / inspect`) |
 | **Basic assertion support** — software name, creation timestamp, process chain, and AI-transparency marking (`digitalSourceType`, IPTC vocabulary) | `process_chain.py`, `c2pa_manifest/definition.py` |

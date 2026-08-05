@@ -13,6 +13,7 @@ from c2pa_health_imaging.binding import (
 )
 from c2pa_health_imaging.binding_profile import BindingProfile
 from c2pa_health_imaging.c2pa_manifest import (
+    c2pa_asset_mime,
     inspect_manifest_store,
     manifest_path,
     read_manifest_store,
@@ -108,7 +109,12 @@ def verify_asset(
         )
 
     try:
-        validation = read_manifest_store(manifest_file, trust_settings=trust_settings)
+        validation = read_manifest_store(
+            manifest_file,
+            trust_settings=trust_settings,
+            asset_path=file_path,
+            asset_mime=c2pa_asset_mime(binder.file_format),
+        )
     except Exception as exc:
         return VerificationResult(
             status=VerificationStatus.CANNOT_VERIFY,
@@ -130,6 +136,14 @@ def verify_asset(
             fmt,
             health,
             error="C2PA claim signature is not valid/trusted",
+        )
+
+    if validation.asset_hard_binding_valid is False:
+        return _result(
+            VerificationStatus.INVALID,
+            fmt,
+            health,
+            error="C2PA asset hard binding mismatch",
         )
 
     try:
