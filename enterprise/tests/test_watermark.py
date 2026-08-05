@@ -91,6 +91,35 @@ def test_survives_slice_cropping(phantom_volume: np.ndarray):
     assert result.payload_body == payload
 
 
+def test_survives_in_plane_rotation(phantom_volume: np.ndarray):
+    """Rotation moves the mark by whole Mellin cells instead of destroying it."""
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    rotated = np.rot90(marked, k=1, axes=(1, 2)).copy()
+
+    result = extract_volume(rotated, project_secret=SECRET, project_id=PROJECT)
+    assert result.success
+    assert result.payload_body == payload
+    assert result.angular_shift != 0
+
+
+def test_survives_moderate_gaussian_noise(phantom_volume: np.ndarray):
+    payload = uuid.uuid4().bytes
+    marked = embed_volume(
+        phantom_volume, payload, project_secret=SECRET, project_id=PROJECT
+    )
+    rng = np.random.default_rng(3)
+    noisy = np.clip(
+        marked.astype(np.float64) + rng.normal(0, 10, marked.shape), 0, None
+    ).astype(marked.dtype)
+
+    result = extract_volume(noisy, project_secret=SECRET, project_id=PROJECT)
+    assert result.success
+    assert result.payload_body == payload
+
+
 def test_volume_too_small_raises_capacity_error():
     tiny = np.zeros((4, 32, 32), dtype=np.int16)
     with pytest.raises(WatermarkCapacityError):

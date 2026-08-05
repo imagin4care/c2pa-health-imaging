@@ -38,7 +38,47 @@ class ExtractResult:
     slices_examined: int = 0
     chunks_recovered: int = 0
     chunks_required: int = 0
+    angular_shift: int = 0
+    """Whole-cell rotation the mark was found at; non-zero means the image was rotated."""
     error: str | None = None
+
+
+def read_cell_means(slice_2d: np.ndarray, masks: list[np.ndarray]) -> np.ndarray:
+    """Mean log-magnitude per Mellin cell for one slice."""
+    spectrum = np.fft.fftshift(np.fft.fft2(slice_2d.astype(np.float64)))
+    log_magnitude = np.log1p(np.abs(spectrum))
+    return np.array([log_magnitude[mask].mean() for mask in masks], dtype=np.float64)
+
+
+def contrasts_from_means(
+    means: np.ndarray,
+    pairs: list[tuple[int, int]],
+    *,
+    radial_divisions: int,
+    angular_divisions: int,
+    angular_shift: int = 0,
+) -> np.ndarray:
+    """Per-bit contrasts, optionally reading the lattice rotated by whole cells.
+
+    Rotating the image rotates its magnitude spectrum, which moves the mark by
+    whole angular cells rather than destroying it — the Fourier-Mellin property.
+    Reading at a shifted angular offset therefore recovers a rotated image, and
+    the shift costs nothing beyond re-indexing the cell means already computed.
+
+    Returns signed confidences rather than hard bits so evidence from every slice
+    carrying a chunk can be summed, scaled to unit spread so a high-contrast slice
+    does not dominate.
+    """
+
+    def shifted(cell: int) -> int:
+        angular, radial = divmod(cell, radial_divisions)
+        return ((angular + angular_shift) % angular_divisions) * radial_divisions + radial
+
+    contrasts = np.array(
+        [means[shifted(a)] - means[shifted(b)] for a, b in pairs], dtype=np.float64
+    )
+    spread = float(np.std(contrasts))
+    return contrasts / spread if spread > 1e-12 else contrasts
 
 
 def read_slice_contrasts(
@@ -47,16 +87,8 @@ def read_slice_contrasts(
     pairs: list[tuple[int, int]],
     masks: list[np.ndarray],
 ) -> np.ndarray:
-    """Read one slice's per-bit cell contrasts.
-
-    Returns signed confidences rather than hard bits so that evidence from every
-    slice carrying a chunk can be summed: a slice that read a bit weakly cannot
-    outvote several that read it strongly. Contrasts are scaled to unit spread so
-    a high-contrast slice does not dominate the sum.
-    """
-    spectrum = np.fft.fftshift(np.fft.fft2(slice_2d.astype(np.float64)))
-    log_magnitude = np.log1p(np.abs(spectrum))
-    means = np.array([log_magnitude[mask].mean() for mask in masks], dtype=np.float64)
+    """Read one slice's per-bit cell contrasts at the unrotated orientation."""
+    means = read_cell_means(slice_2d, masks)
     contrasts = np.array([means[a] - means[b] for a, b in pairs], dtype=np.float64)
     spread = float(np.std(contrasts))
     return contrasts / spread if spread > 1e-12 else contrasts
@@ -90,42 +122,53 @@ def extract_volume(
     pairs = pair_order(lattice, pattern_seed=keys.pattern_seed)
     masks = cell_masks(lattice)
 
-    slice_contrasts = [
-        read_slice_contrasts(work[z], pairs=pairs, masks=masks)
-        for z in range(work.shape[0])
-    ]
+    cell_means = [read_cell_means(work[z], masks) for z in range(work.shape[0])]
 
-    # Slice z carried chunk (z - offset) % chunk_count for some unknown offset;
-    # try each rotation and keep the one whose HMAC verifies.
-    for offset in range(plan.chunk_count):
-        evidence: dict[int, np.ndarray] = defaultdict(
-            lambda: np.zeros(plan.bits_per_slice, dtype=np.float64)
-        )
-        counts: dict[int, int] = defaultdict(int)
-        for z, contrasts in enumerate(slice_contrasts):
-            chunk = (z - offset) % plan.chunk_count
-            evidence[chunk] += contrasts
-            counts[chunk] += 1
-        if len(counts) < plan.chunk_count:
-            continue
-
-        frame_bits: list[int] = []
-        for chunk in range(plan.chunk_count):
-            frame_bits.extend(int(value > 0) for value in evidence[chunk])
-
-        body = verify_signed_frame(
-            bits_to_bytes(frame_bits[:PAYLOAD_BIT_LEN]),
-            mac_key=keys.mac_key,
-            project_id=project_id,
-        )
-        if body is not None:
-            return ExtractResult(
-                success=True,
-                payload_body=body,
-                slices_examined=work.shape[0],
-                chunks_recovered=plan.chunk_count,
-                chunks_required=plan.chunk_count,
+    # Two unknowns: which angular offset the image sits at (an in-plane rotation
+    # moves the mark by whole cells) and which chunk slice 0 carried (leading
+    # slices may have been cropped). Both are small, so try each combination and
+    # keep the one whose HMAC verifies.
+    for angular_shift in range(lattice.angular_divisions):
+        slice_contrasts = [
+            contrasts_from_means(
+                means,
+                pairs,
+                radial_divisions=lattice.radial_divisions,
+                angular_divisions=lattice.angular_divisions,
+                angular_shift=angular_shift,
             )
+            for means in cell_means
+        ]
+        for offset in range(plan.chunk_count):
+            evidence: dict[int, np.ndarray] = defaultdict(
+                lambda: np.zeros(plan.bits_per_slice, dtype=np.float64)
+            )
+            counts: dict[int, int] = defaultdict(int)
+            for z, contrasts in enumerate(slice_contrasts):
+                chunk = (z - offset) % plan.chunk_count
+                evidence[chunk] += contrasts
+                counts[chunk] += 1
+            if len(counts) < plan.chunk_count:
+                continue
+
+            frame_bits: list[int] = []
+            for chunk in range(plan.chunk_count):
+                frame_bits.extend(int(value > 0) for value in evidence[chunk])
+
+            body = verify_signed_frame(
+                bits_to_bytes(frame_bits[:PAYLOAD_BIT_LEN]),
+                mac_key=keys.mac_key,
+                project_id=project_id,
+            )
+            if body is not None:
+                return ExtractResult(
+                    success=True,
+                    payload_body=body,
+                    slices_examined=work.shape[0],
+                    chunks_recovered=plan.chunk_count,
+                    chunks_required=plan.chunk_count,
+                    angular_shift=angular_shift,
+                )
 
     return ExtractResult(
         success=False,

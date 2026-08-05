@@ -28,6 +28,11 @@ DEFAULT_ALPHA = 0.3
 # actually outvote a bad read.
 MIN_SLICES_PER_CHUNK = 3
 
+# Per-slice contrast escalation when a slice does not decode at the base strength.
+ALPHA_GROWTH = 1.6
+MAX_ALPHA = 2.0
+MAX_ALPHA_ATTEMPTS = 6
+
 
 class WatermarkCapacityError(ValueError):
     """Raised when a volume is too small to carry the payload."""
@@ -61,6 +66,41 @@ def embed_slice_bits(
         lo, hi = max(lo, float(info.min)), min(hi, float(info.max))
         return np.rint(np.clip(spatial, lo, hi)).astype(dtype)
     return np.clip(spatial, lo, hi).astype(dtype)
+
+
+def embed_slice_verified(
+    slice_2d: np.ndarray,
+    bits: list[int],
+    *,
+    lattice: CellLattice,
+    pairs: list[tuple[int, int]],
+    masks: list[np.ndarray],
+    alpha: float = DEFAULT_ALPHA,
+) -> tuple[np.ndarray, float]:
+    """Embed, read back, and raise the contrast until the slice decodes exactly.
+
+    How much contrast a slice needs depends on its content: smooth slices decode
+    at the base strength, while detailed anatomy masks the mark and needs more.
+    Verifying each slice against its own read-back means quiet slices are barely
+    touched instead of every slice paying the worst case, and rounding back to
+    the integer pixel type is included in the check.
+    """
+    # Imported here rather than at module scope: extract imports choose_slice_axis
+    # from this module, so a top-level import would be circular.
+    from c2pa_health_enterprise.watermark.fmt.extract import read_slice_contrasts
+
+    expected = np.asarray(bits, dtype=int)
+    work_alpha = alpha
+    marked = slice_2d
+    for _ in range(MAX_ALPHA_ATTEMPTS):
+        marked = embed_slice_bits(
+            slice_2d, bits, lattice=lattice, pairs=pairs, masks=masks, alpha=work_alpha
+        )
+        contrasts = read_slice_contrasts(marked, pairs=pairs, masks=masks)
+        if np.array_equal((contrasts > 0).astype(int)[: expected.size], expected):
+            return marked, work_alpha
+        work_alpha = min(work_alpha * ALPHA_GROWTH, MAX_ALPHA)
+    return marked, work_alpha
 
 
 def choose_slice_axis(volume: np.ndarray) -> int:
@@ -123,7 +163,7 @@ def embed_volume(
     out = np.empty_like(work)
     for z in range(work.shape[0]):
         bits = plan.chunk_bits(frame_bits, z % plan.chunk_count)
-        out[z] = embed_slice_bits(
+        out[z], _ = embed_slice_verified(
             work[z], bits, lattice=lattice, pairs=pairs, masks=masks, alpha=alpha
         )
 
