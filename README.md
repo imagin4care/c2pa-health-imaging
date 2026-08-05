@@ -63,7 +63,7 @@ Artifacts signed before binding profiles were introduced verify using the legacy
 Signing uses the **C2PA SDK** (`c2pa-python`) with **ES256** / **COSE_Sign1** packaging. The manifest includes:
 
 - Standard `c2pa.actions` (from `--process` / process chain)
-- SDK hard binding over the asset (ingredient + internal signing carrier)
+- SDK hard binding (`c2pa.hash.data`) over the asset bytes via a detached sidecar (temporary `c2pa_anyfile` shim until upstream Python allows unknown MIME types with `set_no_embed`)
 - Custom `com.imagin4care.health-binding` assertion with decoded-pixel `binding_hash`
 
 Verification enforces:
