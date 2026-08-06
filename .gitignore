@@ -18,3 +18,7 @@ data/
 *.nii
 *.nii.gz
 *.dcm
+.serena/
+# Test fixtures (public C2PA test key material, required by the suite)
+!tests/fixtures/*.pem
+!tests/fixtures/*.key

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "c2pa-health-imaging-enterprise"
+version = "0.0.1"
+description = "Enterprise Compliance Engine for c2pa-health-imaging: managed PKI, durable fingerprint credentials, regulatory reporting, and high-throughput APIs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Imagin4Care" }]
+keywords = ["dicom", "nifti", "provenance", "c2pa", "mdr", "ai-act", "pki", "fingerprint"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Healthcare Industry",
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "c2pa-health-imaging>=0.0.1",
+    "cryptography>=46.0.5,<47",
+    "numpy>=1.24,<3",
+    "scipy>=1.10,<2",
+    "pydicom>=3.0.0,<4",
+    "fastapi>=0.110,<1",
+    "uvicorn>=0.27,<1",
+    "python-multipart>=0.0.9,<1",
+    "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.3,<10",
+    "ruff>=0.5.0,<1",
+    "mypy>=1.10,<2",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../src", ".."]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]

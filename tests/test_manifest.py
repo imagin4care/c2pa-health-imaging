@@ -2,7 +2,7 @@ from c2pa_health_imaging.manifest import SPEC_VERSION, build_manifest
 from c2pa_health_imaging.process_chain import ProcessAction, ProcessChain
 
 
-def test_manifest_canonical_bytes_are_stable():
+def test_manifest_to_dict_is_stable():
     chain = ProcessChain(
         actions=[ProcessAction(name="acquire", software="Scanner", timestamp="2026-01-01T00:00:00Z")]
     )
@@ -14,10 +14,10 @@ def test_manifest_canonical_bytes_are_stable():
         timestamp="2026-01-01T00:00:00Z",
     )
 
-    first = manifest.canonical_bytes()
-    second = manifest.canonical_bytes()
+    first = manifest.to_dict()
+    second = manifest.to_dict()
     assert first == second
-    assert b'"binding_hash":"abc123"' in first
+    assert first["binding_hash"] == "abc123"
 
 
 def test_manifest_round_trip_json():

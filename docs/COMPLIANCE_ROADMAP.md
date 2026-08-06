@@ -5,9 +5,9 @@
 > and (2) the data-provenance / governance / transparency duties of the
 > **EU AI Act (Regulation (EU) 2024/1689)** as summarized in [`docs/AI_ACT.md`](./AI_ACT.md).
 >
-> This repository deliberately implements a **custom provenance manifest**, not interoperable C2PA.
-> The goal of this document is to make that gap explicit, separate "compliant in spirit" from
-> "non-conformant", and lay out a phased path toward true C2PA interoperability and AI Act readiness.
+> This repository emits **detached C2PA manifest stores** (`.c2pa`) via the official `c2pa-python` SDK,
+> plus a custom health-binding assertion for decoded-pixel integrity. The goal of this document is to
+> track remaining gaps toward full C2PA ecosystem interoperability and AI Act readiness.
 
 ---
 
@@ -17,10 +17,10 @@
 |-----------|--------|
 | Cryptographic integrity binding of imaging content | Solid foundation |
 | Signer authentication (X.509 + ECDSA P-256) | Solid foundation |
-| C2PA wire-format interoperability (JUMBF/CBOR/COSE) | **Not implemented** |
-| Trusted timestamping (RFC 3161) | **Not implemented** (self-asserted only) |
-| Certificate revocation / chain building | **Not implemented** |
-| AI-generated / synthetic content marking (AI Act Art. 50) | **Not implemented** |
+| C2PA wire-format interoperability (JUMBF/CBOR/COSE) | **Implemented** (detached `.c2pa` via `c2pa-python`) |
+| Trusted timestamping (RFC 3161) | **Optional** (`--tsa-url` at sign time) |
+| Certificate revocation / chain building | Partial (C2PA trust anchors via `--trust-cert` / `--trust-bundle`) |
+| AI-generated / synthetic content marking (AI Act Art. 50) | **Partial** (per-action `digitalSourceType`, IPTC vocabulary; region-level marking pending) |
 | Lifecycle logging / continuous traceability (AI Act Art. 12) | Partial / weak |
 | Repo/code/doc consistency (web validator, versions) | **Broken** — see §5 |
 
@@ -37,18 +37,13 @@ describe a web validator and Docker compose stack that are not present in the re
 - **Deterministic content binding.** `binding_hash()` hashes *decoded* pixel/voxel values (little-endian,
   C-contiguous) plus canonical metadata, with a versioned domain prefix (`binding:v1`). For medical imaging
   this is more meaningful than hashing compressed bytes, and is conceptually a C2PA *hard binding*.
-- **Strong, standard primitives.** ECDSA P-256 / SHA-256 (`crypto/signing.py`), X.509 certs with
-  `digital_signature` + `content_commitment` key usage and `CODE_SIGNING` EKU (`crypto/keys.py`).
-- **Canonical serialization.** Manifest claims use sorted-key, separator-normalized JSON
-  (`Manifest.canonical_bytes`) so signing/verification are reproducible.
-- **Both embedded and detached models.** DICOM private block + `DigitalSignaturesSequence` item; NIfTI
-  detached `.c2pa.json` sidecar — mirrors C2PA's embedded vs. external manifest concepts.
-- **Versioned manifest & profile.** `spec_version`, `binding_keywords`, and a `legacy_default` profile path
-  give forward/backward compatibility for verification.
+- **Strong, standard primitives.** ES256 / COSE_Sign1 via `c2pa-python`; X.509 chains with C2PA-accepted `emailProtection` EKU (`crypto/keys.py`).
+- **Detached JUMBF manifests.** Both DICOM and NIfTI produce standards-compliant `.c2pa` sidecars; asset bytes are not modified.
+- **Custom health binding preserved.** `com.imagin4care.health-binding` assertion stores decoded-pixel `binding_hash` and process chain metadata.
+- **Versioned manifest & profile.** `spec_version`, `binding_keywords`, and a `legacy_default` profile path give forward/backward compatibility for verification.
 
 ### 2.2 Trust & validation
-- **Certificate validity window enforcement** (not-before / not-after) in `validate_signer_certificate`.
-- **Trusted-signer allowlist** by SHA-256 fingerprint (CLI `--trust-cert` / `--trust-bundle`).
+- **C2PA trust anchors** mapped from CLI `--trust-cert` / `--trust-bundle` to SDK `Settings`.
 - **Clear, distinct verification outcomes**: `valid / invalid / untrusted / cannot_verify` with matching
   CLI exit codes (`0/1/2/3`) — good for automation and audit.
 
@@ -69,16 +64,15 @@ describe a web validator and Docker compose stack that are not present in the re
 ### 3.1 C2PA specification gaps
 | Area | C2PA expectation | Current state |
 |------|------------------|---------------|
-| Container format | JUMBF boxes (ISO/IEC 19566-5) | Custom DICOM private tag / JSON sidecar |
-| Manifest encoding | CBOR | JSON |
-| Signature | COSE_Sign1 | Raw DER/DSS ECDSA over JSON |
-| Assertions | Standard schemas (`c2pa.actions`, `c2pa.hash.data`, `stds.schema-org.CreativeWork`) | Custom `process_chain` |
-| Ingredients | `c2pa.ingredient` linking parent manifests/edits | None (no manifest chaining) |
-| Hashed-URI references | Assertions referenced by hash from the claim | N/A |
-| Claim generator | `claim_generator` / `claim_generator_info` | Absent |
-| Timestamps | RFC 3161 TSA token inside COSE (`sigTst`) | Self-asserted ISO-8601 only |
-| Trust | Chain building + revocation (OCSP/CRL) + trust lists | Fingerprint allowlist only |
-| **Net effect** | Interoperable with any C2PA validator | **Not interoperable with any C2PA tooling** |
+| Container format | JUMBF boxes (ISO/IEC 19566-5) | Detached `.c2pa` manifest store |
+| Manifest encoding | CBOR | CBOR (via SDK) |
+| Signature | COSE_Sign1 | COSE_Sign1 (via SDK) |
+| Assertions | Standard schemas (`c2pa.actions`, `c2pa.hash.data`, …) | `c2pa.actions` + custom `com.imagin4care.health-binding` |
+| Ingredients | `c2pa.ingredient` linking parent manifests/edits | Asset referenced as ingredient; no multi-hop ingredient chains yet |
+| Claim generator | `claim_generator` / `claim_generator_info` | Present (`c2pa-health-imaging`) |
+| Timestamps | RFC 3161 TSA token inside COSE (`sigTst`) | Optional `--tsa-url`; informational self-asserted timestamp in health assertion |
+| Trust | Chain building + revocation (OCSP/CRL) + trust lists | Trust anchors via CLI; no OCSP/CRL yet |
+| **Net effect** | Interoperable with any C2PA validator | **Partial** — manifests are valid JUMBF; DICOM/NIfTI require detached workflow |
 
 ### 3.2 Trust / time weaknesses
 - **No trusted timestamp.** `timestamp_kind: self_asserted` means a signer can backdate/forward-date freely;
@@ -93,7 +87,7 @@ describe a web validator and Docker compose stack that are not present in the re
   manipulated** content, and no machine-readable "this is AI-generated" flag. C2PA's `digitalSourceType`
   (e.g. `trainedAlgorithmicMedia`) has no equivalent here.
 - **Robustness (Recital 133): weak.** The NIfTI sidecar and DICOM private block are **trivially strippable**;
-  there is no watermark or soft binding, so the provenance mark is not "robust and difficult to remove".
+  the open core has no soft binding, so provenance does not survive sidecar stripping (the enterprise fingerprint service addresses this).
 - **Article 12 (continuous traceability): partial.** Process chain is captured *at sign time* only. There is
   no append-only / tamper-evident lifecycle log, and timestamps are not trustworthy (see §3.2).
 - **Article 10 (dataset-level governance): out of scope today.** The tool operates per-artifact; it has no
@@ -134,15 +128,14 @@ Priority key: **P0** = correctness/consistency now · **P1** = trust/compliance 
 7. **Tamper-evident process/audit log**: append-only, hash-linked entries to approximate Art. 12 logging.
 
 ### P2 — C2PA interoperability
-8. Emit a **C2PA-compliant manifest** alongside the custom one: CBOR claim, **COSE_Sign1** signature,
-   **JUMBF** packaging, standard `c2pa.actions` + `c2pa.hash.data` assertions, `claim_generator`.
+8. ~~Emit a **C2PA-compliant manifest**~~ **Done (detached `.c2pa`)** — extend with embedded manifests if/when formats are supported natively.
 9. Model edits as **`c2pa.ingredient`** chains so multi-step pipelines form a verifiable provenance graph.
-10. Provide a validator that emits **C2PA validation status codes**.
+10. Validate manifests in independent tools (e.g. `c2patool`) and document trust-anchor setup for `keygen` chains.
 
 ### P3 — Advanced AI Act features
-11. **AI-generation marking (Art. 50)**: a first-class flag / `digitalSourceType` on process actions to mark
-    AI-generated or AI-manipulated outputs as machine-readable.
-12. **Soft binding / watermark** for robustness (Recital 133) so marks survive sidecar stripping/re-encode.
+11. ~~**AI-generation marking (Art. 50)**~~ **Done (per-action)** — `source_type` on process actions maps to
+    `digitalSourceType` in `c2pa.actions` (IPTC vocabulary); region-level marking still open.
+12. **Soft binding / keyed fingerprint** for robustness (Recital 133) so provenance survives sidecar stripping/re-encode.
 13. **Training/mining consent assertion** (`c2pa.training-mining`) for Art. 53 opt-out signalling.
 14. **Dataset-level provenance** profile (origin, selection criteria, bias notes) for Art. 10 governance docs.
 
@@ -160,8 +153,9 @@ Priority key: **P0** = correctness/consistency now · **P1** = trust/compliance 
 - **Exit criterion:** verification proves *who*, *what*, and a *trustworthy when*; revoked certs rejected.
 
 ### Phase 2 — C2PA interoperability (P2)  ·  target: 1–2 quarters
-- JUMBF + CBOR + COSE_Sign1; standard assertions; ingredient chains.
-- **Exit criterion:** manifests validate in an independent C2PA validator (e.g. `c2patool`).
+- ~~JUMBF + CBOR + COSE_Sign1; standard assertions~~ **Done (detached)**
+- Ingredient chains for multi-step pipelines
+- **Exit criterion:** manifests validate in an independent C2PA validator (e.g. `c2patool`) with documented trust setup
 
 ### Phase 3 — AI Act feature-completeness (P3)  ·  target: ongoing
 - Art. 50 marking + robust soft binding; training-mining consent; dataset governance profiles.
@@ -176,12 +170,12 @@ Priority key: **P0** = correctness/consistency now · **P1** = trust/compliance 
 | Hard binding to content | C2PA hash assertions | OK (custom) | #8 |
 | Standardized assertions/actions | C2PA `c2pa.actions` | Missing | #8 |
 | Ingredient/provenance chain | C2PA ingredients | Missing | #9 |
-| JUMBF/CBOR/COSE packaging | C2PA core | Missing | #8 |
+| JUMBF/CBOR/COSE packaging | C2PA core | **Detached `.c2pa`** | #8 |
 | Trusted timestamp | C2PA `sigTst` / AI Act Art. 12 | Missing | #5 |
 | Revocation & chain trust | C2PA trust model | Missing | #6 |
 | Data provenance analysis | AI Act Art. 10 | Partial | #14 |
 | Continuous lifecycle logging | AI Act Art. 12 | Partial | #5, #7 |
-| Synthetic-content marking | AI Act Art. 50 | Missing | #11, #12 |
+| Synthetic-content marking | AI Act Art. 50 | **Partial** (per-action `digitalSourceType`) | #11, #12 |
 | Robust, hard-to-remove mark | AI Act Recital 133 | Missing | #12 |
 | Training-data transparency / opt-out | AI Act Art. 53 | Missing | #13 |
 | PHI minimization | Good practice / privacy | OK | — |

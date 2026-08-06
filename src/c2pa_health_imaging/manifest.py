@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -8,14 +7,14 @@ from typing import Any
 from c2pa_health_imaging.process_chain import ProcessChain
 
 SPEC_VERSION = "1.0"
-# Manifest timestamps are self-asserted at sign time (UTC ISO-8601).
-# They are not independently verifiable (no RFC 3161 TSA).
+HEALTH_BINDING_ASSERTION_LABEL = "com.imagin4care.health-binding"
+# Informational only; C2PA trusted time comes from the SDK/TSA when configured.
 TIMESTAMP_KIND = "self_asserted"
 
 
 @dataclass(frozen=True)
 class Manifest:
-    """Signed provenance claim for a health imaging file."""
+    """Health imaging binding payload carried as a custom C2PA assertion."""
 
     format: str
     binding_hash: str
@@ -39,9 +38,6 @@ class Manifest:
             payload["binding_keywords"] = self.binding_keywords
         return payload
 
-    def canonical_bytes(self) -> bytes:
-        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode("utf-8")
-
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Manifest:
         binding_keywords = data.get("binding_keywords")
@@ -56,12 +52,6 @@ class Manifest:
             spec_version=data.get("spec_version", SPEC_VERSION),
             binding_keywords=binding_keywords,
         )
-
-    @classmethod
-    def from_json(cls, raw: str | bytes) -> Manifest:
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
-        return cls.from_dict(json.loads(raw))
 
 
 def build_manifest(

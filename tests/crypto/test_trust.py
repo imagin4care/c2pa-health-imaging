@@ -1,42 +1,62 @@
-from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from c2pa_health_imaging.binding import VerificationStatus
-from c2pa_health_imaging.crypto.keys import generate_keypair, load_private_key, save_private_key
-from c2pa_health_imaging.crypto.trust import TrustPolicy, validate_signer_certificate
-from c2pa_health_imaging.dicom.signature import sign_dataset, verify_dataset
+from c2pa_health_imaging.crypto.keys import (
+    KeyMaterial,
+    generate_keypair,
+    load_private_key,
+    save_certificate,
+    save_private_key,
+)
+from c2pa_health_imaging.crypto.trust import build_c2pa_trust_settings
+from c2pa_health_imaging.dicom.signature import sign_file, verify_file
 from c2pa_health_imaging.process_chain import parse_process_arg
 from c2pa_health_imaging.process_validation import ProcessChainValidationError
-from tests.dicom.helpers import make_test_dataset
+from tests.dicom.helpers import make_test_dataset, save_test_dataset
 
 
-def test_trust_policy_rejects_unknown_signer():
-    private_key, cert = generate_keypair("Unknown Signer")
-    other_key, other_cert = generate_keypair("Other Signer")
-    ds = sign_dataset(make_test_dataset(np.array([[1, 2]], dtype=np.uint16)), private_key, cert)
+def test_trust_settings_reject_unknown_signer(tmp_path: Path, c2pa_signer_material: KeyMaterial):
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2]], dtype=np.uint16)), str(dcm))
+    sign_file(
+        dcm,
+        c2pa_signer_material.private_key,
+        c2pa_signer_material.certificate,
+        cert_chain=c2pa_signer_material.certificate_chain,
+    )
 
-    policy = TrustPolicy.from_certificates([other_cert], require_trusted_signer=True)
-    result = verify_dataset(ds, trust_policy=policy)
+    _private_key, unrelated_cert = generate_keypair("Unrelated Signer")
+    unrelated_path = tmp_path / "unrelated.pem"
+    save_certificate(unrelated_cert, unrelated_path)
+    result = verify_file(
+        dcm,
+        trust_settings=build_c2pa_trust_settings(trust_cert=[unrelated_path], allow_untrusted=False),
+    )
     assert result.status == VerificationStatus.UNTRUSTED
 
 
-def test_trust_policy_accepts_registered_signer():
-    private_key, cert = generate_keypair("Known Signer")
-    ds = sign_dataset(make_test_dataset(np.array([[1, 2]], dtype=np.uint16)), private_key, cert)
+def test_trust_settings_accept_registered_signer(
+    tmp_path: Path,
+    c2pa_signer_material: KeyMaterial,
+    c2pa_trust_bundle: Path,
+):
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2]], dtype=np.uint16)), str(dcm))
+    sign_file(
+        dcm,
+        c2pa_signer_material.private_key,
+        c2pa_signer_material.certificate,
+        cert_chain=c2pa_signer_material.certificate_chain,
+    )
 
-    policy = TrustPolicy.from_certificates([cert], require_trusted_signer=True)
-    result = verify_dataset(ds, trust_policy=policy)
+    result = verify_file(
+        dcm,
+        trust_settings=build_c2pa_trust_settings(trust_cert=[c2pa_trust_bundle], allow_untrusted=False),
+    )
     assert result.status == VerificationStatus.VALID
-
-
-def test_validate_signer_certificate_rejects_expired():
-    private_key, cert = generate_keypair("Expired Signer", validity_days=1)
-    expired_now = datetime.now(timezone.utc) + timedelta(days=2)
-    result = validate_signer_certificate(cert, TrustPolicy(), now=expired_now)
-    assert result.trusted is False
-    assert "expired" in (result.error or "").lower()
 
 
 def test_process_chain_blocks_phi_parameter():

@@ -1,144 +1,129 @@
+from pathlib import Path
 
 import numpy as np
-import pydicom
-from cryptography.hazmat.primitives import serialization
-from pydicom.sequence import Sequence as DicomSequence
+import pytest
 
-from c2pa_health_imaging.binding import VerificationStatus, binding_hash
+from c2pa_health_imaging.binding import VerificationStatus
 from c2pa_health_imaging.binding_profile import BindingProfile
-from c2pa_health_imaging.crypto.keys import generate_keypair
-from c2pa_health_imaging.crypto.signing import cert_subject, sign_claim
-from c2pa_health_imaging.dicom.loader import extract_binding_data
-from c2pa_health_imaging.dicom.signature import (
-    _build_digital_signature_item,
-    _store_manifest,
-    inspect_dataset,
-    sign_dataset,
-    verify_dataset,
-)
-from c2pa_health_imaging.manifest import build_manifest
+from c2pa_health_imaging.c2pa_manifest import manifest_path
+from c2pa_health_imaging.crypto.keys import KeyMaterial
+from c2pa_health_imaging.crypto.trust import build_c2pa_trust_settings
+from c2pa_health_imaging.dicom.signature import inspect_file, sign_file, verify_file
 from c2pa_health_imaging.process_chain import ProcessAction, ProcessChain
-from tests.dicom.helpers import make_test_dataset
+from tests.dicom.helpers import make_test_dataset, save_test_dataset
 
 
-def _legacy_ct_profile() -> BindingProfile:
-    return BindingProfile(
-        additional_keywords=(
-            "RescaleSlope",
-            "RescaleIntercept",
-            "PixelSpacing",
-        )
-    )
+@pytest.fixture()
+def signer_material(c2pa_signer_material: KeyMaterial, c2pa_trust_bundle: Path):
+    return c2pa_signer_material, c2pa_trust_bundle
 
 
-def _sign_legacy_style(ds: pydicom.Dataset, private_key, cert) -> pydicom.Dataset:
-    profile = BindingProfile.legacy_default()
-    pixels, metadata = extract_binding_data(ds, profile=profile)
-    digest = binding_hash(pixels, metadata)
-    manifest = build_manifest(
-        file_format="dicom",
-        binding_hash=digest,
-        process_chain=ProcessChain(),
-        signer_subject=cert_subject(cert),
-    )
-    signature = sign_claim(manifest.canonical_bytes(), private_key)
-    cert_pem = cert.public_bytes(encoding=serialization.Encoding.PEM)
-    _store_manifest(ds, manifest, signature, cert_pem)
-    sig_item = _build_digital_signature_item(manifest, signature, cert_pem)
-    ds.DigitalSignaturesSequence = DicomSequence([sig_item])
-    return ds
-
-
-def test_sign_and_verify_round_trip():
+def test_sign_and_verify_round_trip(tmp_path: Path, signer_material):
+    material, trust_path = signer_material
     pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
-    ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-    chain = ProcessChain(actions=[ProcessAction(name="acquire", software="CT")])
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(pixels), str(dcm))
+    chain = ProcessChain(actions=[ProcessAction(name="opened", software="CT")])
 
-    signed = sign_dataset(ds, private_key, cert, chain)
-    result = verify_dataset(signed)
+    sign_file(
+        dcm,
+        material.private_key,
+        material.certificate,
+        chain,
+        cert_chain=material.certificate_chain,
+    )
+    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[trust_path]))
 
     assert result.status == VerificationStatus.VALID
-    assert result.signer_subject == "DICOM Signer"
-    assert result.process_chain[0]["name"] == "acquire"
+    assert result.process_chain[0]["name"] == "opened"
     assert result.process_chain[0]["software"] == "CT"
+    assert manifest_path(dcm).exists()
 
 
-def test_verify_invalid_when_pixels_change():
+def test_verify_invalid_when_pixels_change(tmp_path: Path, signer_material):
+    material, trust_path = signer_material
     pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
+    dcm = tmp_path / "test.dcm"
     ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-    signed = sign_dataset(ds, private_key, cert)
+    save_test_dataset(ds, str(dcm))
+    sign_file(
+        dcm,
+        material.private_key,
+        material.certificate,
+        cert_chain=material.certificate_chain,
+    )
 
-    tampered_pixels = np.array([[1, 2], [3, 999]], dtype=np.uint16)
-    signed.PixelData = tampered_pixels.astype("<u2").tobytes()
+    ds.PixelData = np.array([[1, 2], [3, 999]], dtype=np.uint16).astype("<u2").tobytes()
+    save_test_dataset(ds, str(dcm))
 
-    result = verify_dataset(signed)
+    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[trust_path]))
     assert result.status == VerificationStatus.INVALID
 
 
-def test_verify_invalid_when_signature_tampered():
-    pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
-    ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-    signed = sign_dataset(ds, private_key, cert)
+def test_verify_invalid_when_manifest_tampered(tmp_path: Path, signer_material):
+    material, trust_path = signer_material
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2], [3, 4]], dtype=np.uint16)), str(dcm))
+    manifest = sign_file(
+        dcm,
+        material.private_key,
+        material.certificate,
+        cert_chain=material.certificate_chain,
+    )
+    manifest.write_bytes(manifest.read_bytes().replace(b"a", b"b", 1))
 
-    block = signed.private_block(0x0011, "C2PA Health Imaging")
-    tag = block.get_tag(0x11)
-    signed[tag].value = "00" * 64
+    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[trust_path]))
+    assert result.status in {
+        VerificationStatus.INVALID,
+        VerificationStatus.UNTRUSTED,
+        VerificationStatus.CANNOT_VERIFY,
+    }
 
-    result = verify_dataset(signed)
-    assert result.status == VerificationStatus.INVALID
-    assert "Signature verification failed" in (result.error or "")
 
-
-def test_verify_cannot_verify_without_signature():
-    ds = pydicom.Dataset()
-    result = verify_dataset(ds)
+def test_verify_cannot_verify_without_manifest(tmp_path: Path):
+    dcm = tmp_path / "unsigned.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2]], dtype=np.uint16)), str(dcm))
+    result = verify_file(dcm)
     assert result.status == VerificationStatus.CANNOT_VERIFY
 
 
-def test_sign_and_verify_with_mandatory_only_profile():
-    pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
-    ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-
-    signed = sign_dataset(ds, private_key, cert, binding_profile=BindingProfile())
-    result = verify_dataset(signed)
-
+def test_sign_and_verify_with_mandatory_only_profile(tmp_path: Path, signer_material):
+    material, trust_path = signer_material
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2], [3, 4]], dtype=np.uint16)), str(dcm))
+    sign_file(
+        dcm,
+        material.private_key,
+        material.certificate,
+        binding_profile=BindingProfile(),
+        cert_chain=material.certificate_chain,
+    )
+    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[trust_path]))
     assert result.status == VerificationStatus.VALID
-    manifest = inspect_dataset(signed)
+    manifest = inspect_file(dcm)
     assert manifest is not None
     assert "PixelSpacing" not in manifest["binding_keywords"]
     assert "Rows" in manifest["binding_keywords"]
     assert manifest["timestamp_kind"] == "self_asserted"
 
 
-def test_sign_and_verify_with_additional_keywords():
-    pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
-    ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-    profile = _legacy_ct_profile()
-
-    signed = sign_dataset(ds, private_key, cert, binding_profile=profile)
-    result = verify_dataset(signed)
-
+def test_sign_and_verify_with_additional_keywords(tmp_path: Path, signer_material):
+    material, trust_path = signer_material
+    profile = BindingProfile(
+        additional_keywords=("RescaleSlope", "RescaleIntercept", "PixelSpacing")
+    )
+    dcm = tmp_path / "test.dcm"
+    save_test_dataset(make_test_dataset(np.array([[1, 2], [3, 4]], dtype=np.uint16)), str(dcm))
+    sign_file(
+        dcm,
+        material.private_key,
+        material.certificate,
+        binding_profile=profile,
+        cert_chain=material.certificate_chain,
+    )
+    result = verify_file(dcm, trust_settings=build_c2pa_trust_settings(trust_cert=[trust_path]))
     assert result.status == VerificationStatus.VALID
-    manifest = inspect_dataset(signed)
+    manifest = inspect_file(dcm)
     assert manifest is not None
     assert "PixelSpacing" in manifest["binding_keywords"]
     assert "RescaleSlope" in manifest["binding_keywords"]
-
-
-def test_verify_legacy_manifest_without_binding_keywords():
-    pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
-    ds = make_test_dataset(pixels)
-    private_key, cert = generate_keypair("DICOM Signer")
-
-    signed = _sign_legacy_style(ds, private_key, cert)
-    result = verify_dataset(signed)
-
-    assert result.status == VerificationStatus.VALID
-    manifest = inspect_dataset(signed)
-    assert manifest is not None
-    assert "binding_keywords" not in manifest

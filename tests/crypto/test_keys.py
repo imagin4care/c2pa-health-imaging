@@ -36,7 +36,7 @@ def test_encrypted_private_key(tmp_path: Path):
     assert loaded is not None
 
 
-def test_certificate_has_code_signing_eku():
+def test_certificate_has_document_signing_eku():
     _private_key, cert = generate_keypair("EKU Signer")
     eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-    assert ExtendedKeyUsageOID.CODE_SIGNING in eku
+    assert ExtendedKeyUsageOID.EMAIL_PROTECTION in eku
